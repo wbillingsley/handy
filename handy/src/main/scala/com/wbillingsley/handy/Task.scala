@@ -82,6 +82,10 @@ implicit object TaskOpt {
     def flatMap[A, B](from:TaskOpt[A], to: A => TaskOpt[B]):TaskOpt[B] = from.flatMapOpt(to)
   }
 
+  given FMTMany:CFMT[TaskMany, TaskMany] = new CFMT[TaskMany, TaskMany] {
+    def flatMap[A, B](from:TaskOpt[A], to: A => TaskMany[B]):TaskMany[B] = from.flatMapMany(to)
+  }
+
   extension[T] (task: TaskOpt[T]) {
     def runAsync(using ec:ExecutionContext):RefOpt[T] = task(ec)
   }
