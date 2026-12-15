@@ -135,6 +135,22 @@ implicit object TaskMany {
 
   extension[T] (task: TaskMany[T]) {
     def runAsync(using ec:ExecutionContext):RefMany[T] = task(ec)
+
+    /** Enables 'if' in for comprehensions */
+    def withFilter(p: T => Boolean): TaskMany[T] = { (ec: ExecutionContext) => task(ec).withFilter(p) }
+
+    /** Runs the task and reads all its items into a sequence */
+    def toSeq: Task[Seq[T]] = { (ec: ExecutionContext) => task(ec).collect }
+
+    /** Runs the task and gives its first item, if any */
+    def first: TaskOpt[T] = { (ec: ExecutionContext) => task(ec).first }
+  }
+
+  extension[T, B] (task: TaskMany[T]) {
+    /** Runs the task and folds across its items */
+    def foldLeft(initial: => B)(each: (B, T) => B): Task[B] = { (ec: ExecutionContext) =>
+      task(ec).foldLeft(initial)(each)
+    }
   }
 
   extension[T, B] (task: TaskMany[T]) {
