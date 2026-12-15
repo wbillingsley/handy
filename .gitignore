@@ -25,3 +25,12 @@ project/plugins/project/
 
 # Bloop
 .bsp
+# Metals / VS Code
+.bloop/
+.metals/
+.vscode/
+project/project/
+project/metals.sbt
+
+# macOS Finder metadata
+.DS_Store
