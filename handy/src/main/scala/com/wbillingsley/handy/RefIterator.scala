@@ -36,81 +36,57 @@ object RefIterator {
 
   import scala.annotation.tailrec
 
-  case class TooManyIterations(max:Int) extends Throwable
-
-  def asyncProcess[A, B](start:B)(iterator:RefIterator[A], processor:RefConsumer[A, B])
-                        (using ec:ExecutionContext):Ref[B] = {
-    // We use Future as a trampoline - this should cause the computation to occur on ec, and ensure the recursion
-    // does not produce a stack overflow, because we are returning RefFutures that will do processing, rather than
-    // directly recursing
-    val done:Ref[Unit] = Future.successful(()).toRef
-
-    for {
-      now <- done
-      tuple <- processor.process(start, iterator.item)
-      (result, optNextProc) = tuple
-
-      recurse:B <- optNextProc match {
-        case Some(nextProc) =>
-          for
-            optNextIt <- iterator.next.option
-            rec <- optNextIt match {
-              case Some(nextIt) => process(result)(nextIt, nextProc)
-              case _ => result.itself
-            }
-          yield rec
-        case None => result.itself
-      }
-    } yield recurse
-  }
-
   /**
-    * Runs a processor synchronously, if the Refs are synchronous and it's not too many iterations.
-    * Diverts to asynchronous processing as soon as it sees something that isn't a RefItself, RefSome, RefNone.
-    * 
-    * TODO: Name is problematic as it suggests mutation escapes the function (whereas it's just internally mutable)
+    * Feeds the items of an iterator to a consumer, starting from the state `start`.
+    *
+    * While the items, the consumer's results, and the iterator's `next` are all synchronously available, this runs as
+    * a loop (so it does not grow the stack). As soon as any of them is asynchronous, it continues once that value
+    * arrives, hopping onto `ec` first so that long asynchronous chains do not grow the stack either.
+    *
+    * Each item is given to the consumer exactly once, and each step uses the consumer returned by the previous step.
     *
     * @param ec An execution context to use if it goes async.
     */
-  def mutableProcess[A, B](start:B)
-                          (iterator:RefIterator[A], processor:RefConsumer[A, B])
-                          (using ec:ExecutionContext):Ref[B] = {
-    var current = iterator
-    var proc = processor
-    var res = start
-    val continue = true
+  def process[A, B](start:B)(iterator:RefIterator[A], processor:RefConsumer[A, B])(using ec:ExecutionContext):Ref[B] = {
 
-    while (continue) {
-
-      processor.process(res, current.item) match {
-        case RefItself((outcome, Some(nextProcessor))) =>
-          res = outcome
-          proc = nextProcessor
+    @tailrec
+    def loop(res:B, current:RefIterator[A], proc:RefConsumer[A, B]):Ref[B] = {
+      proc.process(res, current.item) match {
+        case RefItself((outcome, Some(nextProc))) =>
           current.next match {
-            case RefSome(nextIt) =>
-              current = nextIt
-            case RefNone =>
-              return RefItself(res)
-            case RefOptFailed(x) =>
-              return RefFailed(x)
-            case _ =>
-              return asyncProcess(res)(current, proc)
+            case RefSome(nextIt) => loop(outcome, nextIt, nextProc)
+            case RefNone => RefItself(outcome)
+            case RefOptFailed(x) => RefFailed(x)
+            case asyncNext => continueFrom(outcome, asyncNext, nextProc)
           }
-        case RefItself((outcome, None)) =>
-          return RefItself(outcome)
-        case RefFailed(x) =>
-          return RefFailed(x)
-        case _ =>
-          return asyncProcess(res)(current, proc)
+        case RefItself((outcome, None)) => RefItself(outcome)
+        case RefFailed(x) => RefFailed(x)
+        case asyncStep =>
+          // The current item has been (or is being) processed. Never hand `current` back to be processed again:
+          // continue from its `next`.
+          asyncStep.flatMapOne {
+            case (outcome, Some(nextProc)) => continueFrom(outcome, current.next, nextProc)
+            case (outcome, None) => RefItself(outcome)
+          }
       }
     }
 
-    // If we haven't completed at this point, we go asynchronous
-    asyncProcess(res)(current, proc)
+    loop(start, iterator, processor)
   }
 
-  def process[A, B](start:B)(iterator:RefIterator[A], processor:RefConsumer[A, B])(using ec:ExecutionContext):Ref[B] =
-    mutableProcess(start)(iterator, processor)(using ec)
+  /**
+    * Continues processing from a (possibly asynchronous) next position. Hops through a Future on `ec` before
+    * resuming, which acts as a trampoline: the stack is unwound between asynchronous steps.
+    */
+  private def continueFrom[A, B](res:B, next:RefOpt[RefIterator[A]], proc:RefConsumer[A, B])
+                                (using ec:ExecutionContext):Ref[B] = {
+    RefFuture(Future.unit).flatMapOne { _ =>
+      next.option.flatMapOne {
+        case Some(nextIt) => process(res)(nextIt, proc)
+        case None => RefItself(res)
+      }
+    }
+  }
 
 }
 
@@ -128,16 +104,11 @@ object RefConsumer {
 
   def foldLeft[T, R](rm:RefMany[T])(start:R)(f: (R, T) => R)(using ec:ExecutionContext):Ref[R] = rm.iterator.flatMap({ it =>
     val consumer = new RefConsumer[T, R] {
-      var res = start
+      private val continue:Option[RefConsumer[T, R]] = Some(this)
 
-      override def process(b: R, a: RefOpt[T]): Ref[(R, Option[RefConsumer[T, R]])] = {
-        (for 
-          aa <- a 
-        yield {
-          res = f(b, aa)  
-          (res, Some(this))
-        }) orElse (res, Some(this)).itself
-      }
+      // Stateless: the accumulated value is passed in as b, so the consumer is safe to reuse and to call concurrently
+      override def process(b: R, a: RefOpt[T]): Ref[(R, Option[RefConsumer[T, R]])] =
+        a.map(aa => (f(b, aa), continue)).orElse((b, continue).itself)
     }
 
     RefIterator.process(start)(it, consumer)
