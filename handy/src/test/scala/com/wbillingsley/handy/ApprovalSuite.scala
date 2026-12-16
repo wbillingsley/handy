@@ -1,6 +1,6 @@
 package com.wbillingsley.handy
 
-class ApprovalSuite extends munit.FunSuite {
+class ApprovalSuite extends RefFunSuite {
 
   /*
    * Set up some classes for this test suite.

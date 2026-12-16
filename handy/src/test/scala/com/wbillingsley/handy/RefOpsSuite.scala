@@ -6,7 +6,7 @@ import scala.util.{Failure, Success}
 /**
   * This test suite mostly tests the extension methods compile.
   */
-class RefOpsSuite extends munit.FunSuite {
+class RefOpsSuite extends RefFunSuite {
   
   test("Item.itself is a Ref[Item]") {
     assertEquals(1.itself, RefItself(1))

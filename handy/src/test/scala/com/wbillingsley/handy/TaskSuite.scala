@@ -2,7 +2,7 @@ package com.wbillingsley.handy
 
 import scala.concurrent.{ExecutionContext, Future}
 
-class TaskSuite extends munit.FunSuite {
+class TaskSuite extends RefFunSuite {
   
   /** A completed future, so that we can schedule a future to take place on another thread */
   private val done = Future.successful(())
@@ -35,9 +35,8 @@ class TaskSuite extends munit.FunSuite {
       b <- schedule { a + 1 }
     } yield b
     
-    for result <- task.runAsync(using ExecutionContext.global) do {
+    for result <- task.runAsync(using ExecutionContext.global) yield
       assertEquals(result, 2)
-    }     
   }
 
   test("Task flatMapOpt TaskOpt produces TaskOpt") {
@@ -73,5 +72,20 @@ class TaskSuite extends munit.FunSuite {
     for result <- task.runAsync(using ExecutionContext.global).collect yield
       assertEquals(result, Seq(1, 1))
   }
-  
+
+  test("TaskOpt for notation with TaskMany produces TaskMany") {
+    val task:TaskMany[Int] = for {
+      a <- scheduleOpt { Some(1) }
+      b <- scheduleMany { Seq(a, a + 1) }
+    } yield b
+
+    for result <- task.runAsync(using ExecutionContext.global).collect yield
+      assertEquals(result, Seq(1, 2))
+  }
+
+  // Guards RefFunSuite: if munit stopped waiting for returned Refs, this test would pass, and .fail would report that
+  test("A failed assertion inside a returned Ref fails the test".fail) {
+    for result <- schedule({ 1 }).runAsync(using ExecutionContext.global) yield assertEquals(result, 2)
+  }
+
 }

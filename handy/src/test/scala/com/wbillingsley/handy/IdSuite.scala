@@ -1,6 +1,6 @@
 package com.wbillingsley.handy
 
-class IdSuite extends munit.FunSuite {
+class IdSuite extends RefFunSuite {
   
   case class Apple(id:String, name:String)
   case class AppleId(id:String) extends Id[Apple, String]

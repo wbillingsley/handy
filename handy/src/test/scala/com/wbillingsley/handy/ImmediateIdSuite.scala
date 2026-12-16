@@ -2,7 +2,7 @@ package com.wbillingsley.handy
 
 import scala.concurrent.{ExecutionContext, Future, Promise}
 
-class ImmediateIdSuite extends munit.FunSuite {
+class ImmediateIdSuite extends RefFunSuite {
 
   case class Apple(id:String, name:String)
   case class AppleId(id:String) extends Id[Apple, String]

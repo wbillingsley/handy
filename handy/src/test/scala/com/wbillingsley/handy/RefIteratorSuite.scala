@@ -2,7 +2,7 @@ package com.wbillingsley.handy
 
 import scala.concurrent.ExecutionContext
 
-class RefIteratorSuite extends munit.FunSuite {
+class RefIteratorSuite extends RefFunSuite {
 
   case class Naturals(i:Int) extends RefIterator[Int] {
     def item = RefSome(i)

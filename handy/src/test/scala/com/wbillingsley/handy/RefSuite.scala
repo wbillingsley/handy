@@ -3,7 +3,7 @@ package com.wbillingsley.handy
 /**
   * Tests that the type system produces the correct pluralities for Ref. Also test synchronous values
   */
-class RefSuite extends munit.FunSuite {
+class RefSuite extends RefFunSuite {
   
 
   test("RefItself flatMap RefItself produces RefItself") {

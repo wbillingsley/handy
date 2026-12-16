@@ -3,7 +3,7 @@ package com.wbillingsley.handy
 import scala.concurrent.{ExecutionContext, Future}
 
 
-class RefFutureSuite extends munit.FunSuite {
+class RefFutureSuite extends RefFunSuite {
 
   test("RefFutureRefOpt recovers from failures in the outer Future") {
 
