@@ -48,27 +48,113 @@ trait RefMany[+T] extends RSuper[T] {
   def whenReady[B](f: RefMany[T] => B):Ref[B]
 
   /**
-   * Converts this to a reference to a collection
+   * Reads all the items into a sequence.
    */
-  def collect:Ref[Seq[T]] = {
+  def toSeq:Ref[Seq[T]] = {
     foldLeft(mutable.Buffer.empty[T]) {
       (buf, item) => buf.append(item)
       buf
     }.map(_.toSeq)
   }
 
+  @deprecated("Use toSeq to read the items into a sequence, memoise to keep a RefMany that can be read again, or toTaskMany for something re-runnable", "0.11")
+  def collect:Ref[Seq[T]] = toSeq
+
   def iterator:RefOpt[RefIterator[T]]
 
+  /**
+   * True only if reading this RefMany again is known to be safe and cheap: a re-read cannot fail on a source that has
+   * already been consumed, and does not redo asynchronous work (such as re-issuing lookups). Re-applying a pure
+   * function, as map and withFilter do, is allowed.
+   *
+   * False means "not known", not "not reusable": a RefMany that says false may still turn out to be re-readable, but a
+   * caller that needs to read it more than once should memoise it.
+   *
+   * This is decided by how the RefMany was built, without reading it. A RefMany over a stored collection is known
+   * reusable, and so are its map and withFilter (assuming their functions are pure). flatMapOne, flatMapOpt and
+   * flatMapMany are not, because a re-read calls their function again, and it may do asynchronous work or read a
+   * single-use source. Nor is anything that waits on a Future (the inner RefMany may be several Futures away).
+   */
+  def knownReusable:Boolean = false
+
+  /**
+   * A RefMany that can be read any number of times.
+   *
+   * If this is knownReusable, that is this RefMany itself, at no cost. Otherwise this RefMany is read now, and its items
+   * are held in memory for later reads.
+   */
+  def memoise:RefMany[T] = if knownReusable then this else RefMemoised(toSeq)
+
+  /**
+   * A TaskMany that can be run any number of times, each run giving this RefMany's items.
+   *
+   * Note that running it replays these items; it does not re-fetch them. A RefMany is a result and does not know how to
+   * redo the work that produced it. For a TaskMany that re-runs a query each time, build it from the query instead
+   * (for example `Task.prepareMany(dao.findMany(query))`).
+   */
+  def toTaskMany:TaskMany[T] = {
+    val m = memoise
+    (_:ExecutionContext) => m
+  }
 
 }
 
-trait RefManySync[+T] extends RefMany[T] {
+trait RefManySync[+T] extends RefMany[T]
 
-  def toSeq:Ref[Seq[T]]
+/**
+ * Thrown (or failed with) when a RefMany whose source can only be read once is read a second time.
+ */
+class RefManyConsumedException extends IllegalStateException(
+  "This RefMany has already been read, and its source can only be read once. Call memoise (or toTaskMany) before " +
+  "reading it more than once, or build a TaskMany from the source if each read should re-fetch."
+)
 
+/**
+ * A RefMany over items that have been (or are being) read into memory. Always reusable.
+ *
+ * Its map and withFilter are also memoised RefManys: lazy views over the same held items, so they stay reusable
+ * without holding anything more. Its flatMapOne, flatMapOpt and flatMapMany follow the usual rules.
+ */
+case class RefMemoised[+T](items:Ref[Iterable[T]]) extends RefMany[T] {
+
+  private def inner:RefMany[T] = items.flatMapMany(it => RefIterableOnce(it))
+
+  override def knownReusable:Boolean = true
+
+  override def memoise:RefMany[T] = this
+
+  override def toSeq:Ref[Seq[T]] = items.map(_.toSeq)
+
+  override def map[B](func: T => B):RefMany[B] = RefMemoised(items.map(_.view.map(func)))
+
+  override def foreach[U](func: T => U):Unit = inner.foreach(func)
+
+  override def flatMapOne[B](func: T => Ref[B]):RefMany[B] = inner.flatMapOne(func)
+
+  override def flatMapOpt[B](func: T => RefOpt[B]):RefMany[B] = inner.flatMapOpt(func)
+
+  override def flatMapMany[B](func: T => RefMany[B]):RefMany[B] = inner.flatMapMany(func)
+
+  override def withFilter(func: T => Boolean):RefMany[T] = RefMemoised(items.map(_.view.filter(func)))
+
+  override def first:RefOpt[T] = inner.first
+
+  override def foldLeft[B](initial: => B)(each: (B, T) => B):Ref[B] = inner.foldLeft(initial)(each)
+
+  override def recoverManyWith[B >: T](pf: PartialFunction[Throwable, RefMany[B]]):RefMany[B] = inner.recoverManyWith(pf)
+
+  override def whenReady[B](f: RefMany[T] => B):Ref[B] = items.map(_ => f(this))
+
+  override def iterator:RefOpt[RefIterator[T]] = inner.iterator
 }
 
 object RefMany {
+
+  /**
+   * A RefMany over these items that can only be read once, as a database cursor or network stream might be.
+   * Useful in tests, to check that code does not read a RefMany twice when its real source would not allow it.
+   */
+  def singleUse[T](items:IterableOnce[T]):RefMany[T] = RefIterableOnce(items.iterator)
 
   implicit object FMOne
   implicit object FMOpt
@@ -148,6 +234,8 @@ case class RefManyFailed(throwable: Throwable) extends RefMany[Nothing] with Ref
 
   override def iterator: RefOpt[RefIterator[Nothing]] = RefOptFailed(throwable)
 
+  override def knownReusable: Boolean = true
+
 }
 
 object RefEmpty extends RefManySync[Nothing] {
@@ -187,4 +275,6 @@ object RefEmpty extends RefManySync[Nothing] {
   override def whenReady[B](f: RefMany[Nothing] => B): Ref[B] = RefItself(f(this))
 
   override def iterator: RefOpt[RefIterator[Nothing]] = RefNone
+
+  override def knownReusable: Boolean = true
 }

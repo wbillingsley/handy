@@ -60,14 +60,14 @@ class RefIteratorSuite extends RefFunSuite {
 
   }
 
-  test("RefIterableRefOpt.collect should skip RefNone entries") {
+  test("RefIterableRefOpt.toSeq should skip RefNone entries") {
     given ec: ExecutionContext = ExecutionContext.global
 
     val ri = RefIterableRefOpt(Seq(
       RefSome("a"), RefNone, RefSome("b"), RefSome("c"), RefNone
     ))
 
-    ri.collect.toFuture.map{ s =>
+    ri.toSeq.toFuture.map{ s =>
       assertEquals(s, Seq("a", "b", "c"))
     }
   }
@@ -79,7 +79,7 @@ class RefIteratorSuite extends RefFunSuite {
       1.itself, 2.itself, 3.itself, 4.itself, 5.itself
     ))
 
-    val result = (for n <- ri if n % 2 == 0 yield n).collect
+    val result = (for n <- ri if n % 2 == 0 yield n).toSeq
 
     result.toFuture.map{ s =>
       assertEquals(s, Seq(2, 4))

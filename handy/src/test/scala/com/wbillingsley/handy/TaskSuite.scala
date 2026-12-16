@@ -59,7 +59,7 @@ class TaskSuite extends RefFunSuite {
   test("Task flatMapMany TaskMany produces TaskMany") {
     val t:TaskMany[Int] = schedule({ 1 }).flatMapMany({ (x) => scheduleMany { Seq(x, x) }})
 
-    for result <- t.runAsync(using ExecutionContext.global).collect yield
+    for result <- t.runAsync(using ExecutionContext.global).toSeq yield
       assertEquals(result, Seq(1, 1))
   }
 
@@ -69,7 +69,7 @@ class TaskSuite extends RefFunSuite {
       b <- scheduleMany { Seq(a, a) }
     } yield b
 
-    for result <- task.runAsync(using ExecutionContext.global).collect yield
+    for result <- task.runAsync(using ExecutionContext.global).toSeq yield
       assertEquals(result, Seq(1, 1))
   }
 
@@ -79,7 +79,7 @@ class TaskSuite extends RefFunSuite {
       b <- scheduleMany { Seq(a, a + 1) }
     } yield b
 
-    for result <- task.runAsync(using ExecutionContext.global).collect yield
+    for result <- task.runAsync(using ExecutionContext.global).toSeq yield
       assertEquals(result, Seq(1, 2))
   }
 

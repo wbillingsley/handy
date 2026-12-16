@@ -12,7 +12,7 @@ trait RefFunSuite extends munit.FunSuite {
   override def munitValueTransforms: List[ValueTransform] = super.munitValueTransforms ++ List(
     new ValueTransform("Ref", { case r: Ref[?] => r.toFuture }),
     new ValueTransform("RefOpt", { case r: RefOpt[?] => r.toFutureOpt }),
-    new ValueTransform("RefMany", { case r: RefMany[?] => r.collect.toFuture }),
+    new ValueTransform("RefMany", { case r: RefMany[?] => r.toSeq.toFuture }),
   )
 
 }

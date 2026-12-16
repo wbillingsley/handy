@@ -140,7 +140,7 @@ implicit object TaskMany {
     def withFilter(p: T => Boolean): TaskMany[T] = { (ec: ExecutionContext) => task(ec).withFilter(p) }
 
     /** Runs the task and reads all its items into a sequence */
-    def toSeq: Task[Seq[T]] = { (ec: ExecutionContext) => task(ec).collect }
+    def toSeq: Task[Seq[T]] = { (ec: ExecutionContext) => task(ec).toSeq }
 
     /** Runs the task and gives its first item, if any */
     def first: TaskOpt[T] = { (ec: ExecutionContext) => task(ec).first }

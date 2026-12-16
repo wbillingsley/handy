@@ -45,7 +45,7 @@ class RefSuite extends RefFunSuite {
     // Test the type
     val result1 = RefIterableOnce(Seq(1, 2)).flatMap((x) => RefItself(x)):RefMany[Int]
     // As the result will be an iterator, it's harder to directly compare. Call collect to convert to a Ref[Seq[Int]]
-    assertEquals(result1.collect, RefItself(Seq(1, 2)))
+    assertEquals(result1.toSeq, RefItself(Seq(1, 2)))
 
     // We can do the test for RefEmpty in a single line, however
     assertEquals(RefEmpty.flatMap((x) => RefItself(x)):RefMany[Int], RefEmpty)
@@ -55,12 +55,12 @@ class RefSuite extends RefFunSuite {
     // Test the type
     val result1 = RefIterableOnce(Seq(1, 2)).flatMap((x) => RefOpt(Some(x))):RefMany[Int]
     // As the result will be an iterator, it's harder to directly compare. Call collect to convert to a Ref[Seq[Int]]
-    assertEquals(result1.collect, RefItself(Seq(1, 2)))
+    assertEquals(result1.toSeq, RefItself(Seq(1, 2)))
 
     // Test the type
     val result2 = RefIterableOnce(Seq(1, 2)).flatMap((x) => RefNone):RefMany[Int]
     // As the result will be an empty iterator, rather than just RefEmpty. Call collect to convert to a Ref[Seq[Int]]
-    assertEquals(result2.collect, RefItself(Seq.empty[Int]))
+    assertEquals(result2.toSeq, RefItself(Seq.empty[Int]))
 
     // We can do the test for RefEmpty in a single line, however
     assertEquals(RefEmpty.flatMap((x) => RefOpt(Some(x))):RefMany[Int], RefEmpty)
@@ -70,12 +70,12 @@ class RefSuite extends RefFunSuite {
     // Test the type
     val result1 = RefIterableOnce(Seq(1, 2)).flatMap((x) => RefIterableOnce(Seq(x, x))):RefMany[Int]
     // As the result will be an iterator, it's harder to directly compare. Call collect to convert to a Ref[Seq[Int]]
-    assertEquals(result1.collect, RefItself(Seq(1, 1, 2, 2)))
+    assertEquals(result1.toSeq, RefItself(Seq(1, 1, 2, 2)))
 
     // Test the type
     val result2 = RefIterableOnce(Seq(1, 2)).flatMap((x) => RefEmpty):RefMany[Int]
     // As the result will be an iterator, it's harder to directly compare. Call collect to convert to a Ref[Seq[Int]]
-    assertEquals(result2.collect, RefItself(Seq.empty[Int]))
+    assertEquals(result2.toSeq, RefItself(Seq.empty[Int]))
 
     // We can do the test for a RefEmpty on the left in a single line, however
     assertEquals(RefEmpty.flatMap((x) => RefIterableOnce(Seq(x, x))):RefMany[Int], RefEmpty)

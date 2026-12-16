@@ -170,9 +170,9 @@ trait Ref[+T] extends RSuper[T] {
     * 
     * Suppose instead, we produced a RefFailed(NoSuchElementException) for the false case. If that were the case, then
     * val rm = RefIterableRef(RefItself(3), RefItself(4))
-    * val collected = (for a <- rm if a % 2 == 0 yield a).collect 
+    * val collected = (for a <- rm if a % 2 == 0 yield a).toSeq 
     * In this case, collected would be RefFailed(NoSuchElementException) because we didn't notice we needed to do
-    * val collected = (for a <- rm.toRefOpt if a % 2 == 0 yield a).collect 
+    * val collected = (for a <- rm.toRefOpt if a % 2 == 0 yield a).toSeq 
     * to collect just the even ones.
     */
   def withFilter(pred: T => Boolean):RefOpt[T] = toRefOpt.withFilter(pred) 
