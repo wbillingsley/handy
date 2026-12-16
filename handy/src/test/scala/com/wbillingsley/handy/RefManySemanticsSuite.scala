@@ -411,4 +411,158 @@ class RefManySemanticsSuite extends RefFunSuite {
     assertEquals(seen.toSeq, Seq(1))
   }
 
+
+  // ---- take and drop ----
+
+  def nonZero(x:Int):RefOpt[Int] = if x == 0 then RefNone else RefSome(x)
+
+  /** RefMany shapes that all give 1 to 5, including async items, empty slots, nesting, and the general take/drop */
+  def oneToFive:Seq[(String, () => RefMany[Int])] = Seq(
+    "stored" -> (() => RefIterableOnce(1 to 5)),
+    "single-use" -> (() => RefMany.singleUse(1 to 5)),
+    "stored async Refs" -> (() => RefIterableRef((1 to 5).map(async(_)))),
+    "async flatMapOne" -> (() => RefIterableOnce(1 to 5).flatMapOne(async(_))),
+    "flatMapOpt with empty slots" -> (() => RefIterableOnce(Seq(0, 1, 0, 2, 3, 0, 4, 5, 0)).flatMapOpt(nonZero)),
+    "async flatMapOpt with empty slots" ->
+      (() => RefIterableOnce(Seq(0, 1, 0, 2, 3, 0, 4, 5, 0)).flatMapOpt(x => async(x).flatMapOpt(nonZero))),
+    "flatMapMany with empty and async inners" ->
+      (() => RefIterableOnce(Seq(Seq(), Seq(1, 2), Seq(), Seq(3), Seq(4, 5), Seq()))
+        .flatMapMany(s => async(s).flatMapMany(RefIterableOnce(_)))),
+    "future" -> (() => async(1 to 5).flatMapMany(RefIterableOnce(_))),
+    "memoised" -> (() => async(1 to 5).flatMapMany(RefIterableOnce(_)).memoise),
+    "taken" -> (() => RefIterableOnce(Seq(0, 1, 0, 2, 3, 4, 5, 6, 7)).flatMapOpt(nonZero).take(5)),
+    "dropped" -> (() => RefIterableOnce(Seq(9, 0, 9, 1, 2, 3, 4, 5)).flatMapOpt(nonZero).drop(2)),
+    "taken.map" -> (() => RefIterableOnce(Seq(1, 2, 3, 4, 5, 6)).flatMapOpt(nonZero).take(5).map(identity)),
+    "dropped.withFilter" -> (() => RefIterableOnce(0 to 5).flatMapOpt(RefSome(_)).drop(1).withFilter(_ > 0)),
+    "dropped.flatMapOne" -> (() => RefIterableOnce(0 to 5).flatMapOpt(RefSome(_)).drop(1).flatMapOne(async(_))),
+    "dropped.flatMapOpt" ->
+      (() => RefIterableOnce(Seq(9, 1, 0, 2, 3, 4, 0, 5)).flatMapOpt(RefSome(_)).drop(1).flatMapOpt(nonZero)),
+    "dropped.flatMapMany" -> (() => RefIterableOnce(Seq(9, 1, 2, 3, 4, 5)).flatMapOpt(RefSome(_)).drop(1)
+      .flatMapMany(x => if x % 2 == 0 then async(Seq(x)).flatMapMany(RefIterableOnce(_)) else RefIterableOnce(Seq(Seq(), Seq(x)).flatten))),
+  )
+
+  for (name, make) <- oneToFive do {
+    test(s"$name: reads 1 to 5") {
+      for all <- make().toSeq yield assertEquals(all, Seq(1, 2, 3, 4, 5))
+    }
+
+    test(s"$name: take") {
+      for
+        a <- make().take(2).toSeq
+        b <- make().take(0).toSeq
+        c <- make().take(10).toSeq
+        d <- viaIterator(make().take(3))
+        e <- make().take(3).first.require
+      yield
+        assertEquals(a, Seq(1, 2))
+        assertEquals(b, Seq())
+        assertEquals(c, Seq(1, 2, 3, 4, 5))
+        assertEquals(d, List(1, 2, 3))
+        assertEquals(e, 1)
+    }
+
+    test(s"$name: drop") {
+      for
+        a <- make().drop(2).toSeq
+        b <- make().drop(0).toSeq
+        c <- make().drop(10).toSeq
+        d <- viaIterator(make().drop(3))
+        e <- make().drop(3).first.require
+      yield
+        assertEquals(a, Seq(3, 4, 5))
+        assertEquals(b, Seq(1, 2, 3, 4, 5))
+        assertEquals(c, Seq())
+        assertEquals(d, List(4, 5))
+        assertEquals(e, 4)
+    }
+
+    test(s"$name: take and drop combine") {
+      for
+        a <- make().take(4).drop(1).toSeq
+        b <- make().drop(1).take(2).toSeq
+        c <- make().drop(1).drop(1).take(10).take(2).toSeq
+      yield
+        assertEquals(a, Seq(2, 3, 4))
+        assertEquals(b, Seq(2, 3))
+        assertEquals(c, Seq(3, 4))
+    }
+  }
+
+  test("take reads only as far as it needs to") {
+    val viaRefs = AtomicInteger()
+    val viaOpts = AtomicInteger()
+    val viaNested = AtomicInteger()
+    val a = RefIterableOnce(1 to 10).flatMapOne { x => viaRefs.incrementAndGet(); async(x) }.take(3)
+    val b = RefIterableOnce(1 to 10).flatMapOpt { x => viaOpts.incrementAndGet(); async(x).flatMapOpt(RefSome(_)) }.take(3)
+    val c = RefIterableOnce(1 to 10).flatMapMany { x => viaNested.incrementAndGet(); async(Seq(x)).flatMapMany(RefIterableOnce(_)) }.take(3)
+    for
+      x <- a.toSeq
+      y <- b.toSeq
+      z <- c.toSeq
+    yield
+      assertEquals(Seq(x, y, z), Seq(Seq(1, 2, 3), Seq(1, 2, 3), Seq(1, 2, 3)))
+      assertEquals(Seq(viaRefs.get, viaOpts.get, viaNested.get), Seq(3, 3, 3))
+  }
+
+  test("The general take asks for each item once") {
+    val calls = AtomicInteger()
+    val rm = RefIterableOnce(1 to 5).flatMapOpt(RefSome(_)).take(5).flatMapOne { x => calls.incrementAndGet(); async(x) }.take(2)
+    for all <- rm.toSeq yield
+      assertEquals(all, Seq(1, 2))
+      assertEquals(calls.get, 2)
+  }
+
+  test("take and drop are as re-readable as their source") {
+    val stored = RefIterableOnce(1 to 5)
+    val storedOpts = RefIterableRefOpt((1 to 5).map(RefSome(_)))
+    assert(stored.take(2).knownReusable)
+    assert(stored.drop(2).knownReusable)
+    assert(storedOpts.take(2).knownReusable)
+    assert(storedOpts.drop(2).map(identity).knownReusable)
+    assert(!storedOpts.take(2).flatMapOne(RefItself(_)).knownReusable)
+    assert(!RefIterableOnce(1 to 5).flatMapOpt(RefSome(_)).take(2).knownReusable)
+    assert(!RefMany.singleUse(1 to 5).take(2).knownReusable)
+    val t = storedOpts.drop(1).take(2)
+    for
+      a <- t.toSeq
+      b <- t.toSeq
+    yield
+      assertEquals(a, Seq(2, 3))
+      assertEquals(b, Seq(2, 3))
+  }
+
+  test("take of a single-use source counts as reading it") {
+    val rm = RefMany.singleUse(1 to 5).flatMapOpt(RefSome(_)).take(2)
+    for
+      a <- rm.toSeq
+      second <- rm.toSeq.toFuture.failed.toRef
+    yield
+      assertEquals(a, Seq(1, 2))
+      assert(second.isInstanceOf[RefManyConsumedException], second)
+  }
+
+  test("A dropped item that fails fails the read") {
+    val rm = RefIterableRef(Seq(RefItself(1), RefFailed(IllegalStateException("boom")), RefItself(3))).drop(2)
+    rm.toSeq.toFuture.failed.map(e => assertEquals(e.getMessage, "boom"))
+  }
+
+  test("A long drop does not overflow the stack") {
+    for all <- RefIterableOnce(1 to 100001).flatMapOpt(RefSome(_)).drop(100000).toSeq yield assertEquals(all, Seq(100001))
+  }
+
+  test("A long take of asynchronous items does not overflow the stack") {
+    val rm = RefIterableOnce(1 to 30000).flatMapOpt(x => RefFuture(Future.successful(x)).flatMapOpt(RefSome(_))).take(20000)
+    for sum <- rm.foldLeft(0L)(_ + _) yield assertEquals(sum, 200010000L)
+  }
+
+  test("TaskMany supports take and drop") {
+    val task:TaskMany[Int] = Task.prepareMany(RefIterableOnce(1 to 5))
+    for
+      a <- task.take(2).toSeq.runAsync
+      b <- task.drop(3).toSeq.runAsync
+    yield
+      assertEquals(a, Seq(1, 2))
+      assertEquals(b, Seq(4, 5))
+  }
+
 }

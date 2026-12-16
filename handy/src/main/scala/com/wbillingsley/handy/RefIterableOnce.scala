@@ -111,6 +111,14 @@ case class RefIterableOnce[T, C <: IterableOnce[T]](items: C) extends RefManySyn
     inherit(RefIterableOnce(source.derive(_.filter(p), _.filter(p))))
   }
 
+  override def take(n:Int):RefMany[T] = orFail(RefManyFailed(_)) {
+    inherit(RefIterableOnce(source.derive(_.take(n), _.take(n))))
+  }
+
+  override def drop(n:Int):RefMany[T] = orFail(RefManyFailed(_)) {
+    inherit(RefIterableOnce(source.derive(_.drop(n), _.drop(n))))
+  }
+
   override def whenReady[B](block: RefMany[T] => B):Ref[B] = RefItself(block(this))
 
   override def toSeq:Ref[Seq[T]] = orFail(RefFailed(_)) { RefItself(source.take().iterator.toSeq) }
@@ -160,6 +168,12 @@ case class RefIterableRef[T, C <: IterableOnce[Ref[T]]](refs: C) extends RefMany
   override def withFilter(p: T => Boolean):RefMany[T] = orFail(RefManyFailed(_)) {
     val keep = (x:T) => if (p(x)) RefSome(x) else RefNone
     inherit(RefIterableRefOpt(source.derive(_.map(_.flatMapOpt(keep)), _.map(_.flatMapOpt(keep)))))
+  }
+
+  /** Each Ref is exactly one item, so the first n Refs are the first n items. (drop uses the general version, which
+   * reads the dropped items, so that a dropped failure fails as it would elsewhere.) */
+  override def take(n:Int):RefMany[T] = orFail(RefManyFailed(_)) {
+    inherit(RefIterableRef(source.derive(_.take(n), _.take(n))))
   }
 
   override def whenReady[B](block: RefMany[T] => B):Ref[B] = RefItself(block(this))

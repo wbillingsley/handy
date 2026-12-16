@@ -73,6 +73,19 @@ A RefMany is a thin layer over its source, and is **exactly as re-readable as th
   and throws that failure if it is known synchronously (a failed item or a thrown exception on a synchronous RefMany,
   or a second read of a single-use source).
 
+### take and drop
+
+- `take(n)` gives the first n items, and reading it reads the source only as far as the nth item: it does not ask
+  for anything more (no further lookups, no further cursor reads).
+- `drop(n)` gives all but the first n items. The dropped items are still read, so a dropped item that fails fails
+  the read. (To skip rows in a database, put the skip in the query.)
+- Both count items, not empty slots: an element removed by `flatMapOpt` or a filter does not count.
+- Both are as re-readable as their source (`knownReusable` is the source's). On a single-use source, reading a
+  `take` counts as reading the source, even though the rest of it is left unread.
+- They work on any RefMany, through `RefManyFromIterator`, which transforms the source's iterator position by
+  position. Shapes that allow it do the same more directly (a view over a stored collection, the first n Refs of
+  `RefIterableRef`).
+
 ### Reading, keeping, and re-running
 
 | You want | Use | Cost |

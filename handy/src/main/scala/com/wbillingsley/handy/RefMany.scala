@@ -35,6 +35,22 @@ trait RefMany[+T] extends RSuper[T] {
 
   def withFilter(func: T => Boolean):RefMany[T]
 
+  /**
+   * The first n items. Reading it reads this RefMany only as far as the nth item. Empty slots (from flatMapOpt or a
+   * filter) are not counted. As re-readable as this RefMany.
+   */
+  def take(n:Int):RefMany[T] =
+    if n <= 0 then RefEmpty
+    else RefManyFromIterator(() => iterator.map(RefIterators.Take(_, n)), knownReusable)
+
+  /**
+   * All but the first n items. The dropped items are still read, so a dropped item that fails fails the read.
+   * As re-readable as this RefMany.
+   */
+  def drop(n:Int):RefMany[T] =
+    if n <= 0 then this
+    else RefManyFromIterator(() => iterator.flatMapOpt(RefIterators.drop(_, n)), knownReusable)
+
   /** The first item, if any. Reads only as far as the first item. */
   def first:RefOpt[T] = {
     given ExecutionContext = RefFuture.executionContext
@@ -158,6 +174,10 @@ case class RefMemoised[+T](items:Ref[Iterable[T]]) extends RefMany[T] {
 
   override def withFilter(func: T => Boolean):RefMany[T] = RefMemoised(items.map(_.view.filter(func)))
 
+  override def take(n:Int):RefMany[T] = RefMemoised(items.map(_.view.take(n)))
+
+  override def drop(n:Int):RefMany[T] = RefMemoised(items.map(_.view.drop(n)))
+
   override def recoverManyWith[B >: T](pf: PartialFunction[Throwable, RefMany[B]]):RefMany[B] = inner.recoverManyWith(pf)
 
   override def whenReady[B](f: RefMany[T] => B):Ref[B] = items.map(_ => f(this))
@@ -225,6 +245,10 @@ case class RefManyFailed(throwable: Throwable) extends RefMany[Nothing] with Ref
 
   override def withFilter(func: Nothing => Boolean): RefMany[Nothing] = this
 
+  override def take(n:Int): RefMany[Nothing] = this
+
+  override def drop(n:Int): RefMany[Nothing] = this
+
   override def first: RefOpt[Nothing] = RefOptFailed(throwable)
 
   /**
@@ -270,6 +294,10 @@ object RefEmpty extends RefManySync[Nothing] {
   override def flatMapMany[B](func: Nothing => RefMany[B]): RefMany[B] = this
 
   override def withFilter(func: Nothing => Boolean): RefMany[Nothing] = this
+
+  override def take(n:Int): RefMany[Nothing] = this
+
+  override def drop(n:Int): RefMany[Nothing] = this
 
   override def first: RefOpt[Nothing] = RefNone
 

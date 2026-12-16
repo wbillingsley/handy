@@ -22,6 +22,8 @@ case class RefManyById[K, T](ids: K)(using lu:EagerLookUpMany[K, T]) extends Ref
   override def foldLeft[B](initial: => B)(each: (B, T) => B):Ref[B] = lookedUp.foldLeft(initial)(each)
   override def foreach[U](func: T => U):Unit = lookedUp.foreach(func)
   override def toSeq:Ref[Seq[T]] = lookedUp.toSeq
+  override def take(n:Int):RefMany[T] = lookedUp.take(n)
+  override def drop(n:Int):RefMany[T] = lookedUp.drop(n)
 
 }
 

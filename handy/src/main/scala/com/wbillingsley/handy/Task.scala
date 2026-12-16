@@ -142,6 +142,12 @@ implicit object TaskMany {
     /** Runs the task and reads all its items into a sequence */
     def toSeq: Task[Seq[T]] = { (ec: ExecutionContext) => task(ec).toSeq }
 
+    /** The first n items of each run */
+    def take(n:Int): TaskMany[T] = { (ec: ExecutionContext) => task(ec).take(n) }
+
+    /** All but the first n items of each run */
+    def drop(n:Int): TaskMany[T] = { (ec: ExecutionContext) => task(ec).drop(n) }
+
     /** Runs the task and gives its first item, if any */
     def first: TaskOpt[T] = { (ec: ExecutionContext) => task(ec).first }
   }

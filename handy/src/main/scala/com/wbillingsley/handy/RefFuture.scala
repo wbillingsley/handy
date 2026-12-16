@@ -119,6 +119,10 @@ case class RefFutureRefMany[+T](futureRef: Future[RefMany[T]])(implicit val exec
 
   def withFilter(p: T => Boolean):RefMany[T] = RefFutureRefMany(futureRef.map(_.withFilter(p)))
 
+  override def take(n:Int):RefMany[T] = RefFutureRefMany(futureRef.map(_.take(n)))
+
+  override def drop(n:Int):RefMany[T] = RefFutureRefMany(futureRef.map(_.drop(n)))
+
   override def foldLeft[B](initial: =>B)(each:(B, T) => B):Ref[B] = {
     RefFutureRef(futureRef.map(_.foldLeft(initial)(each)))
   }
