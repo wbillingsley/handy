@@ -437,6 +437,13 @@ class RefManySemanticsSuite extends RefFunSuite {
     "dropped.flatMapOne" -> (() => RefIterableOnce(0 to 5).flatMapOpt(RefSome(_)).drop(1).flatMapOne(async(_))),
     "dropped.flatMapOpt" ->
       (() => RefIterableOnce(Seq(9, 1, 0, 2, 3, 4, 0, 5)).flatMapOpt(RefSome(_)).drop(1).flatMapOpt(nonZero)),
+    "resource" -> (() => Counted(1 to 5).rm()),
+    "async resource" -> (() => Counted(1 to 5).rm(asyncReads = true)),
+    "resource.flatMapMany of resources" ->
+      (() => Counted(Seq(1, 3, 0, 5)).rm().flatMapMany { i =>
+        val inner = Map(1 -> Seq(1, 2), 3 -> Seq(3, 4), 0 -> Seq(), 5 -> Seq(5))(i)
+        Counted(inner).rm(asyncReads = i == 3)
+      }),
     "dropped.flatMapMany" -> (() => RefIterableOnce(Seq(9, 1, 2, 3, 4, 5)).flatMapOpt(RefSome(_)).drop(1)
       .flatMapMany(x => if x % 2 == 0 then async(Seq(x)).flatMapMany(RefIterableOnce(_)) else RefIterableOnce(Seq(Seq(), Seq(x)).flatten))),
   )
@@ -563,6 +570,137 @@ class RefManySemanticsSuite extends RefFunSuite {
     yield
       assertEquals(a, Seq(1, 2))
       assertEquals(b, Seq(4, 5))
+  }
+
+
+  // ---- close ----
+
+  /** A resource that counts how often it is opened, read and closed */
+  class Counted(items:Seq[Int], failAt:Option[Int] = None) {
+    val opens = AtomicInteger()
+    val reads = AtomicInteger()
+    val closes = AtomicInteger()
+
+    def rm(asyncReads:Boolean = false):RefMany[Int] = RefMany.fromResource {
+      opens.incrementAndGet()
+      RefItself(items.iterator)
+    } { it =>
+      val n = reads.incrementAndGet()
+      if failAt.contains(n) then throw IllegalStateException("read failed")
+      val o = it.nextOption()
+      if asyncReads then async(o).flatMapOpt(RefOpt(_)) else RefOpt(o)
+    } { _ => closes.incrementAndGet() }
+  }
+
+  test("A resource is not opened until it is read, and each read opens and closes it once") {
+    val c = Counted(1 to 3)
+    val rm = c.rm().map(identity).take(2)
+    assertEquals(c.opens.get, 0)
+    assert(!rm.knownReusable)
+    for
+      a <- rm.toSeq
+      b <- rm.toSeq
+    yield
+      assertEquals(a, Seq(1, 2))
+      assertEquals(b, Seq(1, 2))
+      assertEquals(c.opens.get, 2)
+      assertEquals(c.closes.get, 2)
+  }
+
+  /** Each way a read can end, with the result it should give */
+  def endings:Seq[(String, RefMany[Int] => Ref[Any], Any)] = Seq(
+    ("reading to the end", _.toSeq, Seq(1, 2, 3, 4, 5)),
+    ("take", _.take(2).toSeq, Seq(1, 2)),
+    ("first", _.first.require, 1),
+    ("drop then take", _.drop(2).take(1).toSeq, Seq(3)),
+    ("drop past the end", _.drop(10).toSeq, Seq()),
+    ("map then take", _.map(_ * 10).take(1).toSeq, Seq(10)),
+    ("withFilter then first", _.withFilter(_ > 3).first.require, 4),
+    ("flatMapOne then take", _.flatMapOne(async(_)).take(2).toSeq, Seq(1, 2)),
+    ("flatMapMany then take", _.flatMapMany(x => RefIterableOnce(Seq(x, x))).take(3).toSeq, Seq(1, 1, 2)),
+    ("a consumer that stops early", rm => rm.iterator.require.flatMapOne { it =>
+      case class Take(n:Int) extends RefConsumer[Int, List[Int]] {
+        def process(b:List[Int], a:RefOpt[Int]) =
+          a.map(x => (b :+ x, if n > 1 then Some(Take(n - 1)) else None)).orElse((b, Some(this)).itself)
+      }
+      RefIterator.process(List.empty[Int])(it, Take(2))
+    }, List(1, 2)),
+  )
+
+  for
+    (name, read, expected) <- endings
+    asyncReads <- Seq(false, true)
+  do test(s"A resource is closed once after ${if asyncReads then "async " else ""}reads ending by $name") {
+    val c = Counted(1 to 5)
+    for result <- read(c.rm(asyncReads)) yield
+      assertEquals(result, expected)
+      assertEquals(c.opens.get, 1)
+      assertEquals(c.closes.get, 1)
+  }
+
+  test("take does not read a resource further than it needs to") {
+    val c = Counted(1 to 5)
+    for a <- c.rm().take(2).toSeq yield
+      assertEquals(a, Seq(1, 2))
+      assertEquals(c.reads.get, 2)
+  }
+
+  for asyncReads <- Seq(false, true) do {
+    test(s"A resource is closed once when ${if asyncReads then "an async" else "a"} read fails") {
+      val c = Counted(1 to 5, failAt = Some(3))
+      for e <- c.rm(asyncReads).toSeq.toFuture.failed.toRef yield
+        assertEquals(e.getMessage, "read failed")
+        assertEquals(c.closes.get, 1)
+    }
+
+    test(s"A resource is closed once when the fold function throws${if asyncReads then " (async reads)" else ""}") {
+      val c = Counted(1 to 5)
+      val folded = c.rm(asyncReads).foldLeft(0) { (a, b) => if b == 2 then throw IllegalStateException("boom") else a + b }
+      for e <- folded.toFuture.failed.toRef yield
+        assertEquals(e.getMessage, "boom")
+        assertEquals(c.closes.get, 1)
+    }
+
+    test(s"A failed dropped item closes the resource${if asyncReads then " (async reads)" else ""}") {
+      val c = Counted(1 to 5, failAt = Some(2))
+      for e <- c.rm(asyncReads).drop(3).toSeq.toFuture.failed.toRef yield
+        assertEquals(e.getMessage, "read failed")
+        assertEquals(c.closes.get, 1)
+    }
+  }
+
+  test("Stopping part-way through nested resources closes each one that was opened") {
+    val inners = (1 to 3).map(i => Counted(Seq(i, i * 10, i * 100)))
+    val outer = Counted(Seq(0, 1, 2))
+    val rm = outer.rm().flatMapMany(i => inners(i).rm(asyncReads = i == 1)).take(4)
+    for all <- rm.toSeq yield
+      assertEquals(all, Seq(1, 10, 100, 2))
+      assertEquals(inners.map(_.opens.get), Seq(1, 1, 0))
+      assertEquals(inners.map(_.closes.get), Seq(1, 1, 0))
+      assertEquals(outer.closes.get, 1)
+  }
+
+  test("Stopping part-way through resources nested in a collection closes each one that was opened") {
+    val inners = (1 to 3).map(i => Counted(Seq(i, i * 10, i * 100)))
+    val rm = RefIterableOnce(0 to 2).flatMapMany(i => inners(i).rm(asyncReads = i == 1)).take(4)
+    for all <- rm.toSeq yield
+      assertEquals(all, Seq(1, 10, 100, 2))
+      assertEquals(inners.map(_.opens.get), Seq(1, 1, 0))
+      assertEquals(inners.map(_.closes.get), Seq(1, 1, 0))
+  }
+
+  test("A failure to close fails an otherwise successful read") {
+    val rm = RefMany.fromResource(RefItself(Iterator(1, 2)))(it => RefOpt(it.nextOption()))(_ => throw IllegalStateException("close failed"))
+    for e <- rm.first.toFutureOpt.failed.toRef yield assertEquals(e.getMessage, "close failed")
+  }
+
+  test("A failure to close is suppressed in a failed read") {
+    val rm = RefMany.fromResource(RefItself(Iterator(1, 2))) { it =>
+      if it.hasNext then RefOpt(it.nextOption()) else throw IllegalStateException("read failed")
+    }(_ => throw IllegalStateException("close failed"))
+    for e <- rm.toSeq.toFuture.failed.toRef yield
+      assertEquals(e.getMessage, "read failed")
+      assertEquals(e.getSuppressed.toSeq.map(_.getMessage), Seq("close failed"))
   }
 
 }

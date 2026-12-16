@@ -301,7 +301,9 @@ case class RefIterableRefMany[T, C <: IterableOnce[RefMany[T]]](refs: C) extends
     override def item: RefOpt[T] = delegate.item
 
     override lazy val next: RefOpt[RefIterator[T]] =
-      delegate.next.map(nextDel => RIterator(rms, nextDel)).orElse(advance(rms))
+      RefIterators.handOver(delegate, delegate.next).map(nextDel => RIterator(rms, nextDel)).orElse(advance(rms))
+
+    override def close(): Unit = delegate.close()
   }
 
   override def iterator: RefOpt[RefIterator[T]] = orFail(RefOptFailed(_)) { advance(source.take().iterator) }

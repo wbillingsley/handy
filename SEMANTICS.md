@@ -132,6 +132,9 @@ A `RefIterator[T]` is an **immutable position** in the stream:
 - `next: RefOpt[RefIterator[T]]` is the following position. `RefNone` here, and only here, means the end of the stream.
   Asking for `next` twice gives the same position.
 
+- `close()` releases whatever the read holds (a database cursor, say). It applies to the whole read, not just one
+  position, and must be safe to call more than once. The default does nothing.
+
 `item` and `next` may resolve independently: a consumer can learn that there is a next position before the current
 item's value has arrived.
 
@@ -145,8 +148,25 @@ A `RefConsumer[T, R]` consumes positions one at a time. `process(state, item)` r
 - it does not grow the stack, however long the stream: synchronous stretches run as a loop, and it hops through a
   Future on the execution context between asynchronous steps.
 - an exception thrown by the consumer or the iterator becomes a failed result, not a thrown exception.
+- when it stops, however it stops (the end, the consumer stopping early, or a failure), it closes the last position
+  it reached. A failure to close fails a successful result, or is added to a failed one as a suppressed exception.
 
 `RefConsumer.foldLeft` is a fold built on this, which skips empty slots.
+
+### Releasing resources
+
+The code that drives a read closes it; the code that uses a RefMany does not need to know there is anything to close.
+
+- Every read built on `RefIterator.process` (`foldLeft`, `first`, `foreach`, `toSeq`, and so `take`, `drop` and the
+  rest) closes the iterator when it stops.
+- Wrappers (`map`, `flatMap*`, `take`, `drop`, nested RefManys) pass `close` on to what they wrap. `take` closes its
+  source as soon as it has its last item. A nested RefMany closes each inner read when it finishes or is abandoned.
+- A source releases itself when it reaches its end or fails, so a read that runs to the end is released even if no
+  one calls `close`.
+- `RefMany.fromResource(open)(read)(close)` builds a RefMany over a resource. It opens the resource when a read starts
+  (so a RefMany that is never read holds nothing), and releases it exactly once per read. Each read opens it again,
+  so it is re-readable but not `knownReusable`.
+- Code that calls `iterator` and walks it by hand, and stops before the end, must call `close` itself.
 
 ## Testing
 

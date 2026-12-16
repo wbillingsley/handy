@@ -193,6 +193,19 @@ object RefMany {
    */
   def singleUse[T](items:IterableOnce[T]):RefMany[T] = RefIterableOnce(items.iterator)
 
+  /**
+   * A RefMany over a resource that must be released, such as a database cursor.
+   *
+   * `open` is called when a read starts, not when this RefMany is created, so a RefMany that is never read holds
+   * nothing. `read` gives the next item, or RefNone at the end. `close` is called exactly once per read: when the items
+   * run out, when reading fails, or when the reader stops early (take, first, or a consumer that stops).
+   *
+   * Each read opens the resource again (re-running the query, say), so it can be read more than once, but it is not
+   * knownReusable: memoise it to hold the items instead.
+   */
+  def fromResource[R, T](open: => Ref[R])(read: R => RefOpt[T])(close: R => Unit):RefMany[T] =
+    RefManyFromIterator(() => RefIterators.openResource(open, read, close), false)
+
   implicit object FMOne
   implicit object FMOpt
   implicit object FMMany
