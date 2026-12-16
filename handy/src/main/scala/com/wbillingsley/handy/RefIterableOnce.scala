@@ -3,6 +3,11 @@ package com.wbillingsley.handy
 import scala.annotation.tailrec
 import scala.language.{higherKinds, postfixOps}
 
+/*
+ * Each RefIterator memoises its `next`, so a RefIterator is an immutable position in the stream: asking for `next`
+ * twice gives the same answer both times.
+ */
+
 /**
  * A reference to a collection of items.
  */
@@ -10,24 +15,22 @@ case class RefIterableOnce[T, C <: IterableOnce[T]](items: C) extends RefManySyn
 
   override def first:RefOpt[T] = RefOpt(headOption)
 
-  def headOption:Option[T] = items.iterator.to(LazyList).headOption
+  def headOption:Option[T] = items.iterator.nextOption()
 
-  override def map[B](f: T => B):RefManySync[B] = {
-    val result = for (item <- items.iterator) yield f(item)
-    RefIterableOnce(result)
-  }
 
-  override def flatMapMany[B](f: T => RefMany[B]) = RefIterableRefMany(items.iterator map f)
+  override def map[B](f: T => B):RefManySync[B] = RefIterableOnce(items.iterator.map(f))
 
-  override def flatMapOpt[B](f: T => RefOpt[B]):RefMany[B] = RefIterableRefOpt(items.iterator map f)
+  override def flatMapMany[B](f: T => RefMany[B]) = RefIterableRefMany(items.iterator.map(f))
 
-  override def flatMapOne[B](f: T => Ref[B]) = RefIterableRef(items.iterator map f)
+  override def flatMapOpt[B](f: T => RefOpt[B]):RefMany[B] = RefIterableRefOpt(items.iterator.map(f))
+
+  override def flatMapOne[B](f: T => Ref[B]) = RefIterableRef(items.iterator.map(f))
 
   override def foreach[U](f: T => U):Unit = { items.iterator.foreach(f) }
 
   override def recoverManyWith[B >: T](pf: PartialFunction[Throwable, RefMany[B]]):RefMany[B] = this
 
-  override def withFilter(p: T => Boolean) = RefIterableOnce(items.iterator withFilter p)
+  override def withFilter(p: T => Boolean) = RefIterableOnce(items.iterator.filter(p))
 
   override def foldLeft[B](initial: =>B)(each:(B, T) => B) = RefItself(items.iterator.foldLeft(initial)(each))
 
@@ -39,40 +42,29 @@ case class RefIterableOnce[T, C <: IterableOnce[T]](items: C) extends RefManySyn
 
   class RIterator(it:Iterator[T], thisItem:T) extends RefIterator[T] {
     override def item: RefOpt[T] = RefSome(thisItem)
-    override def next: RefOpt[RefIterator[T]] = for item <- it.nextOption().toRefOpt yield RIterator(it, item)
+    override lazy val next: RefOpt[RefIterator[T]] = for item <- it.nextOption().toRefOpt yield RIterator(it, item)
   }
 
   override def iterator: RefOpt[RefIterator[T]] = {
     val it = items.iterator
     for
-    item <- it.nextOption().toRefOpt
-      yield RIterator(it, item)
+      item <- it.nextOption().toRefOpt
+    yield RIterator(it, item)
   }
 }
 
 case class RefIterableRef[T, C <: IterableOnce[Ref[T]]](refs: C) extends RefMany[T] {
 
-  override def first:RefOpt[T] = RefOpt(refs.iterator.to(Iterable).headOption).flatMapOne(identity)
+  override def first:RefOpt[T] = RefOpt(refs.iterator.nextOption()).flatMapOne(identity)
 
-  override def map[B](f: T => B):RefMany[B] = {
-    val result = refs.iterator.map(_.map(f))
-    RefIterableRef(result)
-  }
 
-  override def flatMapOne[B](f: T => Ref[B]):RefMany[B] = {
-    val result = refs.iterator.map(_.flatMap(f))
-    RefIterableRef(result)
-  }
+  override def map[B](f: T => B):RefMany[B] = RefIterableRef(refs.iterator.map(_.map(f)))
 
-  override def flatMapOpt[B](func: T => RefOpt[B]): RefMany[B] = {
-    val result = refs.iterator.map(_.flatMap(func))
-    RefIterableRefOpt(result)
-  }
+  override def flatMapOne[B](f: T => Ref[B]):RefMany[B] = RefIterableRef(refs.iterator.map(_.flatMapOne(f)))
 
-  override def flatMapMany[B](f: T => RefMany[B]):RefMany[B] = {
-    val result = refs.iterator.map(_.flatMap(f))
-    RefIterableRefMany(result)
-  }
+  override def flatMapOpt[B](func: T => RefOpt[B]): RefMany[B] = RefIterableRefOpt(refs.iterator.map(_.flatMapOpt(func)))
+
+  override def flatMapMany[B](f: T => RefMany[B]):RefMany[B] = RefIterableRefMany(refs.iterator.map(_.flatMapMany(f)))
 
   override def foreach[U](f: T => U):Unit = { refs.iterator.foreach(_.foreach(f)) }
 
@@ -94,7 +86,7 @@ case class RefIterableRef[T, C <: IterableOnce[Ref[T]]](refs: C) extends RefMany
 
   class RIterator(it:Iterator[Ref[T]], thisItem:Ref[T]) extends RefIterator[T] {
     override def item: RefOpt[T] = thisItem.toRefOpt
-    override def next: RefOpt[RefIterator[T]] = for item <- it.nextOption().toRefOpt yield RIterator(it, item)
+    override lazy val next: RefOpt[RefIterator[T]] = for item <- it.nextOption().toRefOpt yield RIterator(it, item)
   }
 
   override def iterator: RefOpt[RefIterator[T]] = {
@@ -103,33 +95,24 @@ case class RefIterableRef[T, C <: IterableOnce[Ref[T]]](refs: C) extends RefMany
       item <- it.nextOption().toRefOpt
     yield RIterator(it, item)
   }
-  
+
 }
 
 case class RefIterableRefOpt[T, C <: IterableOnce[RefOpt[T]]](refs: C) extends RefMany[T] {
 
+
   /** map, as in functors */
-  override def map[B](func: T => B): RefMany[B] = {
-    RefIterableRefOpt(refs.iterator.map(_.map(func)))
-  }
+  override def map[B](func: T => B): RefMany[B] = RefIterableRefOpt(refs.iterator.map(_.map(func)))
 
-  override def foreach[U](func: T => U): Unit = map(func)
+  override def foreach[U](func: T => U): Unit = refs.iterator.foreach(_.foreach { t => func(t); () })
 
-  override def flatMapOne[B](func: T => Ref[B]): RefMany[B] = {
-    RefIterableRefOpt(refs.iterator.map(_.flatMapOne(func)))
-  }
+  override def flatMapOne[B](func: T => Ref[B]): RefMany[B] = RefIterableRefOpt(refs.iterator.map(_.flatMapOne(func)))
 
-  override def flatMapOpt[B](func: T => RefOpt[B]): RefMany[B] = {
-    RefIterableRefOpt(refs.iterator.map(_.flatMapOpt(func)))
-  }
+  override def flatMapOpt[B](func: T => RefOpt[B]): RefMany[B] = RefIterableRefOpt(refs.iterator.map(_.flatMapOpt(func)))
 
-  override def flatMapMany[B](func: T => RefMany[B]): RefMany[B] = {
-    RefIterableRefMany(refs.iterator.map(_.flatMapMany(func)))
-  }
+  override def flatMapMany[B](func: T => RefMany[B]): RefMany[B] = RefIterableRefMany(refs.iterator.map(_.flatMapMany(func)))
 
-  override def withFilter(func: T => Boolean): RefMany[T] = {
-    RefIterableRefOpt(refs.iterator.map(_.withFilter(func)))
-  }
+  override def withFilter(func: T => Boolean): RefMany[T] = RefIterableRefOpt(refs.iterator.map(_.withFilter(func)))
 
   /** TODO: this consumes the whole stream */
   override def first: RefOpt[T] = refs.iterator.foldLeft[RefOpt[T]](RefNone) { (opt, ro) => opt orElse ro }
@@ -164,7 +147,7 @@ case class RefIterableRefOpt[T, C <: IterableOnce[RefOpt[T]]](refs: C) extends R
   class RIterator(inner:Iterator[RefOpt[T]]) extends RefIterator[T] {
     private val no = inner.nextOption()
     override def item: RefOpt[T] = no.toRefOpt.flatMapOpt(identity)
-    override def next: RefOpt[RefIterator[T]] = (no.map(_ => new RIterator(inner))).toRefOpt
+    override lazy val next: RefOpt[RefIterator[T]] = (no.map(_ => new RIterator(inner))).toRefOpt
   }
 
   override def iterator: RefOpt[RefIterator[T]] = RefSome(new RIterator(refs.iterator))
@@ -174,60 +157,52 @@ case class RefIterableRefMany[T, C <: IterableOnce[RefMany[T]]](refs: C) extends
 
   def first:RefOpt[T] = refs.iterator.foldLeft[RefOpt[T]](RefNone) { (opt, rm) => opt orElse rm.first }
 
-  def map[B](f: T => B):RefMany[B] = {
-    val result = refs.iterator.map(_.map(f))
-    RefIterableRefMany(result)
-  }
 
-  def flatMapOne[B](f: T => Ref[B]):RefMany[B] = {
-    val result = refs.iterator.map(_.flatMap(f))
-    RefIterableRefMany(result)
-  }
+  def map[B](f: T => B):RefMany[B] = RefIterableRefMany(refs.iterator.map(_.map(f)))
 
-  override def flatMapOpt[B](func: T => RefOpt[B]): RefMany[B] = {
-    val result = refs.iterator.map(_.flatMap(func))
-    RefIterableRefMany(result)
-  }
+  def flatMapOne[B](f: T => Ref[B]):RefMany[B] = RefIterableRefMany(refs.iterator.map(_.flatMapOne(f)))
 
-  def flatMapMany[B](f: T => RefMany[B]):RefMany[B] = {
-    val result = refs.iterator.map(_.flatMap(f))
-    RefIterableRefMany(result)
-  }
+  override def flatMapOpt[B](func: T => RefOpt[B]): RefMany[B] = RefIterableRefMany(refs.iterator.map(_.flatMapOpt(func)))
+
+  def flatMapMany[B](f: T => RefMany[B]):RefMany[B] = RefIterableRefMany(refs.iterator.map(_.flatMapMany(f)))
 
   def foreach[U](f: T => U):Unit = { refs.iterator.foreach(_.foreach(f)) }
 
-  def withFilter(p: T => Boolean) = RefIterableRefMany(refs.iterator map (_ withFilter p))
-  
+  def withFilter(p: T => Boolean) = RefIterableRefMany(refs.iterator.map(_ withFilter p))
+
   override def foldLeft[B](initial: =>B)(each:(B, T) => B):Ref[B] = {
     refs.iterator.foldLeft[Ref[B]](RefItself(initial)){(ar, refMany) =>
       ar.flatMapOne(a => refMany.foldLeft(a)(each))
-    }     
-  }
-
-  def whenReady[B](block: RefMany[T] => B):Ref[B] = RefItself(block(this))
-  
-  def recoverManyWith[B >: T](pf: PartialFunction[Throwable, RefMany[B]]):RefMany[B] = this
-
-  class RIterator(rms:Iterator[RefMany[T]], delegate:RefIterator[T]) extends RefIterator[T] {
-    override def item: RefOpt[T] = delegate.item
-    
-    override def next: RefOpt[RefIterator[T]] = {
-      delegate.next.option.flatMap {
-        case Some(nextDel) => RefSome(RIterator(rms, nextDel))
-        case None =>
-          (for
-            next <- rms.nextOption().toRefOpt
-            del <- next.iterator
-          yield RIterator(rms, del))
-      }
     }
   }
 
-  override def iterator: RefOpt[RefIterator[T]] = { 
-    val it = refs.iterator
-    for 
-      rm <- it.nextOption().toRefOpt
-      del <- rm.iterator
-    yield RIterator(it, del)
+  def whenReady[B](block: RefMany[T] => B):Ref[B] = RefItself(block(this))
+
+  def recoverManyWith[B >: T](pf: PartialFunction[Throwable, RefMany[B]]):RefMany[B] = this
+
+  /**
+    * Finds the first non-empty inner RefMany and returns an iterator positioned at its first element.
+    * Empty inner RefManys are skipped: an empty child is not the end of the stream.
+    */
+  @tailrec
+  private def advance(rms:Iterator[RefMany[T]]):RefOpt[RefIterator[T]] = rms.nextOption() match {
+    case None => RefNone
+    case Some(rm) => rm.iterator match {
+      // Synchronously empty: skip it without growing the stack
+      case RefNone => advance(rms)
+      case other => other.map(del => RIterator(rms, del)) orElse advanceLater(rms)
+    }
   }
+
+  /** Non-tail-recursive entry to advance, for use after an asynchronous inner iterator turns out to be empty */
+  private def advanceLater(rms:Iterator[RefMany[T]]):RefOpt[RefIterator[T]] = advance(rms)
+
+  class RIterator(rms:Iterator[RefMany[T]], delegate:RefIterator[T]) extends RefIterator[T] {
+    override def item: RefOpt[T] = delegate.item
+
+    override lazy val next: RefOpt[RefIterator[T]] =
+      delegate.next.map(nextDel => RIterator(rms, nextDel)) orElse advance(rms)
+  }
+
+  override def iterator: RefOpt[RefIterator[T]] = advance(refs.iterator)
 }
