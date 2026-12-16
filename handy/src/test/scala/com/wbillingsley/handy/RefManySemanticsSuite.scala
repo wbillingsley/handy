@@ -380,4 +380,35 @@ class RefManySemanticsSuite extends RefFunSuite {
     RefConsumer.foldLeft(rm)(0)(_ + _).toFuture.failed.map(e => assertEquals(e.getMessage, "boom"))
   }
 
+  test("first reads only as far as the first item, skipping empty slots") {
+    val calls = AtomicInteger()
+    val rm = RefIterableOnce(Seq(0, 0, 1, 2, 3)).flatMapOpt { x =>
+      calls.incrementAndGet()
+      if x == 0 then RefNone else RefSome(x)
+    }
+    for f <- rm.first.require yield
+      assertEquals(f, 1)
+      assertEquals(calls.get, 3)
+  }
+
+  test("first of a nested stream skips empty and asynchronously empty inner collections") {
+    val rm = RefIterableOnce(Seq(Seq.empty[Int], Seq.empty[Int], Seq(7, 8)))
+      .flatMapMany(s => async(s).flatMapMany(RefIterableOnce(_)))
+    for f <- rm.first.require yield assertEquals(f, 7)
+  }
+
+  test("An exception thrown by the fold function becomes a failed result") {
+    val rm = RefIterableOnce(Seq(1, 2, 3))
+    val folded = rm.foldLeft(0) { (a, b) => if b == 2 then throw IllegalStateException("boom") else a + b }
+    folded.toFuture.failed.map(e => assertEquals(e.getMessage, "boom"))
+  }
+
+  test("foreach on a synchronous RefMany throws a failed item") {
+    val rm = RefIterableRef(Seq(RefItself(1), RefFailed(IllegalStateException("boom")), RefItself(3)))
+    val seen = scala.collection.mutable.Buffer.empty[Int]
+    val e = intercept[IllegalStateException](rm.foreach(seen.append))
+    assertEquals(e.getMessage, "boom")
+    assertEquals(seen.toSeq, Seq(1))
+  }
+
 }

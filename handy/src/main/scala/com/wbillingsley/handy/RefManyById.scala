@@ -9,17 +9,19 @@ case class RefManyById[K, T](ids: K)(using lu:EagerLookUpMany[K, T]) extends Ref
 
   final lazy val lookedUp = lu(ids)
 
-  export lookedUp.first
   export lookedUp.flatMapOne
   export lookedUp.flatMapOpt
   export lookedUp.flatMapMany
-  export lookedUp.foldLeft
-  export lookedUp.foreach
   export lookedUp.recoverManyWith
   export lookedUp.withFilter
   export lookedUp.map
   export lookedUp.whenReady
   export lookedUp.iterator
+
+  override def first:RefOpt[T] = lookedUp.first
+  override def foldLeft[B](initial: => B)(each: (B, T) => B):Ref[B] = lookedUp.foldLeft(initial)(each)
+  override def foreach[U](func: T => U):Unit = lookedUp.foreach(func)
+  override def toSeq:Ref[Seq[T]] = lookedUp.toSeq
 
 }
 

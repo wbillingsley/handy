@@ -65,7 +65,13 @@ A RefMany is a thin layer over its source, and is **exactly as re-readable as th
 - **Ordered.** Items come out in source order, including across `flatMapMany` and asynchronous items.
 - **Empty children are not the end.** In a nested RefMany (from `flatMapMany`), an empty inner RefMany, whether known
   synchronously or only once a Future completes, is skipped; later inner RefManys are still read.
-- `foreach` on an asynchronous RefMany starts the work and returns; it does not wait.
+- **Every read goes through `iterator`.** `foldLeft`, `first`, `foreach` and `toSeq` are built on it (some
+  implementations keep a direct equivalent that runs no caller code). So reads behave the same for every kind of
+  RefMany: `first` reads only as far as the first item, and an exception thrown by a fold function becomes a failed
+  result.
+- `foreach` on an asynchronous RefMany starts the work and returns; it does not wait. It stops at the first failure,
+  and throws that failure if it is known synchronously (a failed item or a thrown exception on a synchronous RefMany,
+  or a second read of a single-use source).
 
 ### Reading, keeping, and re-running
 
@@ -125,6 +131,7 @@ A `RefConsumer[T, R]` consumes positions one at a time. `process(state, item)` r
 - each step uses the consumer returned by the previous step;
 - it does not grow the stack, however long the stream: synchronous stretches run as a loop, and it hops through a
   Future on the execution context between asynchronous steps.
+- an exception thrown by the consumer or the iterator becomes a failed result, not a thrown exception.
 
 `RefConsumer.foldLeft` is a fold built on this, which skips empty slots.
 

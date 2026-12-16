@@ -131,7 +131,7 @@ case class RefFutureRefMany[+T](futureRef: Future[RefMany[T]])(implicit val exec
     new RefFutureRefMany(b)
   }
 
-  def first:RefOpt[T] = RefFutureRefOpt(futureRef.map(_.first))
+  override def first:RefOpt[T] = RefFutureRefOpt(futureRef.map(_.first))
 
   override def iterator: RefOpt[RefIterator[T]] = RefFutureRefOpt(futureRef.map(_.iterator))
 

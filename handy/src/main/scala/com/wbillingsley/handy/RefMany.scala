@@ -15,7 +15,15 @@ trait RefMany[+T] extends RSuper[T] {
   /** bind, as in monads */
   def bind[B](f: T => RefMany[B]):RefMany[B] = flatMapMany(f)
 
-  def foreach[U](func: T => U):Unit
+  /**
+   * Calls func on each item. On an asynchronous RefMany this starts the work and returns without waiting.
+   * Reading stops at the first failure; if that failure is known synchronously (for instance, a second read of a
+   * single-use source, or an exception thrown by func on a synchronous RefMany), it is thrown.
+   */
+  def foreach[U](func: T => U):Unit = foldLeft(())((_, t) => { func(t); () }) match {
+    case RefFailed(e) => throw e
+    case _ => ()
+  }
 
   def flatMap[B, R[_], Result[_]](func: T => R[B])(implicit imp: RCFMT[RefMany, R, Result]):Result[B] = imp.flatMap(this, func)
 
@@ -27,13 +35,24 @@ trait RefMany[+T] extends RSuper[T] {
 
   def withFilter(func: T => Boolean):RefMany[T]
 
-  def first:RefOpt[T]
+  /** The first item, if any. Reads only as far as the first item. */
+  def first:RefOpt[T] = {
+    given ExecutionContext = RefFuture.executionContext
+    iterator.flatMapOpt { it => RefIterator.process(Option.empty[T])(it, RefConsumer.firstItem[T]).flatMapOpt(RefOpt(_)) }
+  }
 
   /**
    * A fold across this (possibly asynchronous) collection
    * initial will only be evaluated in the success case.
+   * An exception thrown by each becomes a failed result.
    */
-  def foldLeft[B](initial: =>B)(each:(B, T) => B):Ref[B]
+  def foldLeft[B](initial: =>B)(each:(B, T) => B):Ref[B] = {
+    given ExecutionContext = RefFuture.executionContext
+    iterator.option.flatMapOne {
+      case Some(it) => RefIterator.process(initial)(it, RefConsumer.folding(each))
+      case None => RefItself(initial)
+    }
+  }
 
   /**
    * Recovers from failures producing the list -- for instance if this is a RefFailed, or a RefFutureRefMany that fails.
@@ -60,6 +79,10 @@ trait RefMany[+T] extends RSuper[T] {
   @deprecated("Use toSeq to read the items into a sequence, memoise to keep a RefMany that can be read again, or toTaskMany for something re-runnable", "0.11")
   def collect:Ref[Seq[T]] = toSeq
 
+  /**
+   * The streaming primitive: every read (foldLeft, first, foreach, toSeq) is built on it, so an implementation need
+   * only provide this and the derivations. RefNone only if this RefMany is empty.
+   */
   def iterator:RefOpt[RefIterator[T]]
 
   /**
@@ -127,8 +150,6 @@ case class RefMemoised[+T](items:Ref[Iterable[T]]) extends RefMany[T] {
 
   override def map[B](func: T => B):RefMany[B] = RefMemoised(items.map(_.view.map(func)))
 
-  override def foreach[U](func: T => U):Unit = inner.foreach(func)
-
   override def flatMapOne[B](func: T => Ref[B]):RefMany[B] = inner.flatMapOne(func)
 
   override def flatMapOpt[B](func: T => RefOpt[B]):RefMany[B] = inner.flatMapOpt(func)
@@ -136,10 +157,6 @@ case class RefMemoised[+T](items:Ref[Iterable[T]]) extends RefMany[T] {
   override def flatMapMany[B](func: T => RefMany[B]):RefMany[B] = inner.flatMapMany(func)
 
   override def withFilter(func: T => Boolean):RefMany[T] = RefMemoised(items.map(_.view.filter(func)))
-
-  override def first:RefOpt[T] = inner.first
-
-  override def foldLeft[B](initial: => B)(each: (B, T) => B):Ref[B] = inner.foldLeft(initial)(each)
 
   override def recoverManyWith[B >: T](pf: PartialFunction[Throwable, RefMany[B]]):RefMany[B] = inner.recoverManyWith(pf)
 

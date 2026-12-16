@@ -22,6 +22,9 @@ import scala.language.{higherKinds, postfixOps}
  *     RefManyConsumedException rather than silently giving no items. Deriving from it counts as reading it.
  *
  * Within one read, each RefIterator memoises its `next`, so a RefIterator is an immutable position in the stream.
+ *
+ * Reads (foldLeft, first, foreach) come from RefMany, built on `iterator`. RefIterableOnce keeps a direct first and
+ * toSeq, which run no caller code.
  */
 
 /**
@@ -102,16 +105,10 @@ case class RefIterableOnce[T, C <: IterableOnce[T]](items: C) extends RefManySyn
     RefIterableRef(source.derive(_.map(f), _.map(f))).markNotKnownReusable()
   }
 
-  override def foreach[U](f: T => U):Unit = { source.take().iterator.foreach(f) }
-
   override def recoverManyWith[B >: T](pf: PartialFunction[Throwable, RefMany[B]]):RefMany[B] = this
 
   override def withFilter(p: T => Boolean):RefMany[T] = orFail(RefManyFailed(_)) {
     inherit(RefIterableOnce(source.derive(_.filter(p), _.filter(p))))
-  }
-
-  override def foldLeft[B](initial: =>B)(each:(B, T) => B):Ref[B] = orFail(RefFailed(_)) {
-    RefItself(source.take().iterator.foldLeft(initial)(each))
   }
 
   override def whenReady[B](block: RefMany[T] => B):Ref[B] = RefItself(block(this))
@@ -144,10 +141,6 @@ case class RefIterableRef[T, C <: IterableOnce[Ref[T]]](refs: C) extends RefMany
   /** A derivation that keeps this RefMany's reusability (map, withFilter: re-reading only re-applies a pure function) */
   private def inherit[R <: DerivationFlag](r:R):R = if knownReusable then r else r.markNotKnownReusable()
 
-  override def first:RefOpt[T] = orFail(RefOptFailed(_)) {
-    RefOpt(source.take().iterator.nextOption()).flatMapOne(identity)
-  }
-
   override def map[B](f: T => B):RefMany[B] = orFail(RefManyFailed(_)) {
     inherit(RefIterableRef(source.derive(_.map(_.map(f)), _.map(_.map(f)))))
   }
@@ -164,17 +157,9 @@ case class RefIterableRef[T, C <: IterableOnce[Ref[T]]](refs: C) extends RefMany
     RefIterableRefMany(source.derive(_.map(_.flatMapMany(f)), _.map(_.flatMapMany(f))))
   }
 
-  override def foreach[U](f: T => U):Unit = { source.take().iterator.foreach(_.foreach(f)) }
-
   override def withFilter(p: T => Boolean):RefMany[T] = orFail(RefManyFailed(_)) {
     val keep = (x:T) => if (p(x)) RefSome(x) else RefNone
     inherit(RefIterableRefOpt(source.derive(_.map(_.flatMapOpt(keep)), _.map(_.flatMapOpt(keep)))))
-  }
-
-  override def foldLeft[B](initial: =>B)(each:(B, T) => B):Ref[B] = orFail(RefFailed(_)) {
-    source.take().iterator.foldLeft[Ref[B]](RefItself(initial)){(ar, br) =>
-      for (a <- ar; ob <- br) yield each(a, ob)
-    }
   }
 
   override def whenReady[B](block: RefMany[T] => B):Ref[B] = RefItself(block(this))
@@ -211,8 +196,6 @@ case class RefIterableRefOpt[T, C <: IterableOnce[RefOpt[T]]](refs: C) extends R
     inherit(RefIterableRefOpt(source.derive(_.map(_.map(func)), _.map(_.map(func)))))
   }
 
-  override def foreach[U](func: T => U): Unit = source.take().iterator.foreach(_.foreach { t => func(t); () })
-
   override def flatMapOne[B](func: T => Ref[B]): RefMany[B] = orFail(RefManyFailed(_)) {
     RefIterableRefOpt(source.derive(_.map(_.flatMapOne(func)), _.map(_.flatMapOne(func)))).markNotKnownReusable()
   }
@@ -227,25 +210,6 @@ case class RefIterableRefOpt[T, C <: IterableOnce[RefOpt[T]]](refs: C) extends R
 
   override def withFilter(func: T => Boolean): RefMany[T] = orFail(RefManyFailed(_)) {
     inherit(RefIterableRefOpt(source.derive(_.map(_.withFilter(func)), _.map(_.withFilter(func)))))
-  }
-
-  /** TODO: this consumes the whole stream */
-  override def first: RefOpt[T] = orFail(RefOptFailed(_)) {
-    source.take().iterator.foldLeft[RefOpt[T]](RefNone) { (opt, ro) => opt orElse ro }
-  }
-
-  /**
-    * A fold across this (possibly asynchronous) collection
-    * initial will only be evaluated in the success case.
-    */
-  override def foldLeft[B](initial: => B)(each: (B, T) => B): Ref[B] = orFail(RefFailed(_)) {
-    source.take().iterator.foldLeft[Ref[B]](RefItself(initial)) { (soFar, ro) =>
-      soFar.flatMapOne { b =>
-        ro.map({ t =>
-          each(b, t)
-        }) orElse RefItself(b)
-      }
-    }
   }
 
   /**
@@ -278,10 +242,6 @@ case class RefIterableRefMany[T, C <: IterableOnce[RefMany[T]]](refs: C) extends
 
   // knownReusable is left as false: whether the inner RefManys can be re-read is not known without reading them
 
-  def first:RefOpt[T] = orFail(RefOptFailed(_)) {
-    source.take().iterator.foldLeft[RefOpt[T]](RefNone) { (opt, rm) => opt orElse rm.first }
-  }
-
   def map[B](f: T => B):RefMany[B] = orFail(RefManyFailed(_)) {
     RefIterableRefMany(source.derive(_.map(_.map(f)), _.map(_.map(f))))
   }
@@ -298,16 +258,8 @@ case class RefIterableRefMany[T, C <: IterableOnce[RefMany[T]]](refs: C) extends
     RefIterableRefMany(source.derive(_.map(_.flatMapMany(f)), _.map(_.flatMapMany(f))))
   }
 
-  def foreach[U](f: T => U):Unit = { source.take().iterator.foreach(_.foreach(f)) }
-
   def withFilter(p: T => Boolean):RefMany[T] = orFail(RefManyFailed(_)) {
     RefIterableRefMany(source.derive(_.map(_ withFilter p), _.map(_ withFilter p)))
-  }
-
-  override def foldLeft[B](initial: =>B)(each:(B, T) => B):Ref[B] = orFail(RefFailed(_)) {
-    source.take().iterator.foldLeft[Ref[B]](RefItself(initial)){(ar, refMany) =>
-      ar.flatMapOne(a => refMany.foldLeft(a)(each))
-    }
   }
 
   def whenReady[B](block: RefMany[T] => B):Ref[B] = RefItself(block(this))
