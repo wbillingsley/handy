@@ -1,5 +1,7 @@
 ## Handy
 
+<p class="logo-slogan">A library so small you could fork it...</p>
+
 **Handy** is a small library that makes writing asynchronous applications easier in Scala and Scala.js. 
 
 * It makes working with for-comprehensions across `Future`, `Future[Option]` and collections simpler by handling *plurality*.

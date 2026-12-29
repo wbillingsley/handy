@@ -17,7 +17,7 @@ object Main {
     )
 
     site.toc = site.Toc(
-      site.TocNodeLink(<.div(^.style := "text-align: center; margin: 1rem 0;", logo(120)), site.HomeRoute),
+      site.TocNodeLink(logoWithTitle(150, 150), site.HomeRoute),
       site.TocLine,
       "Handy" -> site.HomeRoute,
       "Semantics" -> site.addPage("semantics", markdown(Sources.semantics)),
@@ -28,9 +28,17 @@ object Main {
       "Changelog" -> site.addPage("changelog", markdown(Sources.changelog)),
     )
 
+    // The README starts with its title and tagline, which the logo block already shows
+    val readmeBody = Sources.readme.linesIterator.dropWhile { l =>
+      l.trim.isEmpty || l.trim == "## Handy" || l.contains("logo-slogan")
+    }.mkString("\n")
+
     site.home = () => site.renderPage(<.div(
-      <.div(^.style := "text-align: center; margin-top: 2rem;", logo(200)),
-      markdown(Sources.readme)
+      <.div(^.cls := logoStyling,
+        logoWithTitle(200, 200),
+        <.p(^.cls := "logo-slogan", tagline)
+      ),
+      markdown(readmeBody)
     ))
 
     siteStyles.install()
