@@ -44,15 +44,11 @@ trait RSuper[+T]
  */
 object Ref {
 
-  import scala.language.implicitConversions
-
-  /**
-   * Allows us to say "foo itself" and get a RefItself(foo)
-   */
-  implicit class Itself[T](val it:T) extends AnyVal {
-    def itself = RefItself(it)
+  def fromTry[T](t:Try[T]):RefSync[T] = t match {
+    case Success(item) => RefItself(item)
+    case Failure(exc) => RefFailed(exc)
   }
-
+  
   def fromOption[T](opt: Option[T]):RefOpt[T] = RefOpt.apply(opt)
 
   def fromFuture[T](fut: Future[T])(implicit ec:ExecutionContext):RefFuture[T] = {
@@ -93,32 +89,9 @@ object Ref {
    * (as both a conversion to Ref and a conversion to MonadOps could provide flatMap)
    */
   implicit class travToRef[T, C[TT] <: IterableOnce[TT]](val underlying: C[T]) extends AnyVal {
-	  def toRefMany = RefIterableOnce(underlying)
+    def toRefMany = RefIterableOnce(underlying)
   }
-
-  implicit class futToRef[T](val underlying: Future[T]) extends AnyVal {
-    def toRef(implicit ec:ExecutionContext) = new RefFuture(underlying)(ec)
-  }
-
-  implicit class futOptToRefOpt[T](val underlying: Future[Option[T]]) extends AnyVal {
-    def toRefOpt(implicit ec:ExecutionContext) = RefOpt.fromFutureOpt(underlying)(ec)
-  }
-
-  implicit class optToRef[T](val underlying: Option[T]) extends AnyVal {
-	  def toRef:RefOpt[T] = RefOpt.apply(underlying)
-  }
-
-  implicit class tryToRef[T](val underlying: scala.util.Try[T]) extends AnyVal {
-    import scala.util.{Success, Failure}
-
-    def toRef:Ref[T] = underlying match {
-      case Success(item) => RefItself(item)
-      case Failure(f) => RefFailed(f)
-    }
-  }
-
-  implicit def throwableToRef(exc: Throwable):RefFailed = RefFailed(exc)
-
+  
   def itself[T](item: T) = RefItself(item)
 
   def pure[T](item: T) = RefItself(item)
@@ -151,14 +124,15 @@ trait Ref[+T] extends RSuper[T] {
   /**
    * Returns an ID for the object only if one is immediately available (ie, not for incomplete futures)
    */
-  def immediateId[K](implicit g:GetsId[T, K]):Option[Id[T,K]] = None
+  def immediateId[TT >: T, Key <: Id[TT, _]](implicit g:GetsId[TT, Key]):Option[Key] = None
 
   /**
    * Allows use in for comprehensions. Automatically routes to flatMapOne (bind), flatMapOpt, or flatMapMany
-   */
+   *
   def flatMap[B, R[_], Result[_]](func: T => R[B])(implicit imp: RCFMT[Ref, R, Result]):Result[B] = {
     imp.flatMap(this, func)
   }
+  */
 
   /** bind, as in monads */
   def bind[B](func: T => Ref[B]):Ref[B] = flatMapOne(func)
@@ -190,10 +164,22 @@ trait Ref[+T] extends RSuper[T] {
 
   def foreach[U](func: T => U):Unit 
 
-  /** Enables 'if' and 'match' in for comprehensions. NB, we're being a bit tricky because the return type changes. */
-  def withFilter(pred: T => Boolean):RefOpt[T] = toRefOpt.withFilter(pred)
+  /** 
+    * Enables 'if' and 'match' in for comprehensions. NB, we're being a bit tricky because the return type changes.
+    * Ref.withFilter has to produce a RefOpt because otherwise it becomes too easy to make a hard-to-debug mistake.
+    * 
+    * Suppose instead, we produced a RefFailed(NoSuchElementException) for the false case. If that were the case, then
+    * val rm = RefIterableRef(RefItself(3), RefItself(4))
+    * val collected = (for a <- rm if a % 2 == 0 yield a).toSeq 
+    * In this case, collected would be RefFailed(NoSuchElementException) because we didn't notice we needed to do
+    * val collected = (for a <- rm.toRefOpt if a % 2 == 0 yield a).toSeq 
+    * to collect just the even ones.
+    */
+  def withFilter(pred: T => Boolean):RefOpt[T] = toRefOpt.withFilter(pred) 
   
-  def refId[K](implicit g:GetsId[T, K]):RefOpt[Id[T,K]] = {
+  def requiring(pred: T => Boolean, orElse: => RefFailed):Ref[T] = toRefOpt.withFilter(pred).orElse(orElse)
+  
+  def refId[TT >: T, K <: Id[TT, _]](implicit g:GetsId[TT, K]):RefOpt[K] = {
     RefOpt.apply(immediateId(g)) orElse {
       this.flatMapOpt(i => RefOpt.apply(g.getId(i)))
     }
@@ -210,13 +196,6 @@ trait Ref[+T] extends RSuper[T] {
 }
 
 /**
- * A `Ref` that has an ID that can immediately be got.
- */
-trait IdImmediate[+T] {
-  def getId[K](implicit g:GetsId[T, K]):Option[Id[T,K]]
-}
-
-/**
  * Equivalent to Try[T]
  */
 trait RefSync[+T] extends Ref[T] {
@@ -224,4 +203,48 @@ trait RefSync[+T] extends Ref[T] {
 
   def toTry:Try[T]
 }
+
+trait RefOps {
+  
+  import scala.annotation.targetName
+
+  /**
+    * Allows us to say "foo itself" and get a RefItself(foo)
+    */
+  extension[T] (item:T) {
+    def itself:RefItself[T] = RefItself(item)
+  }
+  
+  extension (exc:Throwable) {
+    @targetName("excToRef") def toRef:RefFailed = RefFailed(exc)
+
+    @targetName("excToRefOpt") def toRefOpt:RefOptFailed = RefOptFailed(exc)
+  }
+
+  /**
+    * Allows t:Try[T] to say t.toRef
+    */
+  extension[T] (t:Try[T]) {
+    @targetName("tryToRef") def toRef:RefSync[T] = Ref.fromTry(t)
+  }
+
+  extension[T] (opt:Option[T]) {
+    @targetName("optToRefOpt") def toRefOpt:RefOpt[T] = RefOpt.apply(opt)
+  }
+
+  extension[T] (f:Future[T]) {
+    @targetName("futToRef") def toRef(using ec:ExecutionContext):RefFuture[T] = RefFuture.apply(f)
+  }
+
+  extension[T] (f:Future[Option[T]]) {
+    @targetName("futOptToRefOpt") def toRefOpt(using ec:ExecutionContext):RefOpt[T] = RefOpt.fromFutureOpt(f)
+  }
+  
+  extension[T, C <: IterableOnce[T]] (it:C) {
+    @targetName("itToRefMany") def toRefMany:RefIterableOnce[T, C] = RefIterableOnce(it)
+  }
+
+}
+
+given refOps:RefOps = new RefOps {}
 

@@ -3,6 +3,7 @@ package com.wbillingsley.handy
 import scala.concurrent.Future
 import scala.language.higherKinds
 import scala.concurrent.ExecutionContext
+import scala.util.Success
 
 object RefFuture {
   /**
@@ -12,11 +13,15 @@ object RefFuture {
 }
 
 case class RefFuture[+T](future: Future[T])(implicit val executionContext:ExecutionContext) extends Ref[T] {
-  
-  /**
-   * To avoid programs being non-deterministic, we return None even if the Future has already completed
-   */
-  override def immediateId[K](implicit g:GetsId[T, K]):None.type = None
+
+  override def immediateId[TT >: T, Key <: Id[TT, _]](implicit g:GetsId[TT, Key]):Option[Key] = {
+    if (future.isCompleted) {
+      future.value match {
+        case Some(Success(v)) => g.getId(v)
+        case _ => None
+      }
+    } else None
+  }
 
   def foreach[U](f: (T) => U):Unit = {
     future.foreach(f)
@@ -50,10 +55,14 @@ case class RefFuture[+T](future: Future[T])(implicit val executionContext:Execut
 
 case class RefFutureRef[+T](futureRef: Future[Ref[T]])(implicit val executionContext:ExecutionContext = RefFuture.executionContext) extends Ref[T] {
 
-  /**
-   * To avoid programs being non-deterministic, we return None even if the Future has already completed
-   */
-  override def immediateId[K](implicit g:GetsId[T, K]):None.type = None
+  override def immediateId[TT >: T, Key <: Id[TT, _]](implicit g:GetsId[TT, Key]):Option[Key] = {
+    if (futureRef.isCompleted) {
+      futureRef.value match {
+        case Some(Success(v)) => v.immediateId(using g)
+        case _ => None
+      }
+    } else None
+  }
 
   override def foreach[U](f: (T) => U):Unit = {
     futureRef.foreach(_.foreach(f))
@@ -110,6 +119,10 @@ case class RefFutureRefMany[+T](futureRef: Future[RefMany[T]])(implicit val exec
 
   def withFilter(p: T => Boolean):RefMany[T] = RefFutureRefMany(futureRef.map(_.withFilter(p)))
 
+  override def take(n:Int):RefMany[T] = RefFutureRefMany(futureRef.map(_.take(n)))
+
+  override def drop(n:Int):RefMany[T] = RefFutureRefMany(futureRef.map(_.drop(n)))
+
   override def foldLeft[B](initial: =>B)(each:(B, T) => B):Ref[B] = {
     RefFutureRef(futureRef.map(_.foldLeft(initial)(each)))
   }
@@ -122,9 +135,11 @@ case class RefFutureRefMany[+T](futureRef: Future[RefMany[T]])(implicit val exec
     new RefFutureRefMany(b)
   }
 
-  def first:RefOpt[T] = RefFutureRefOpt(futureRef.map(_.first))
+  override def first:RefOpt[T] = RefFutureRefOpt(futureRef.map(_.first))
 
-  def takeWhile(p: T => Boolean):RefMany[T] = RefFutureRefMany(futureRef.map(_.takeWhile(p)))
+  override def iterator: RefOpt[RefIterator[T]] = RefFutureRefOpt(futureRef.map(_.iterator))
+
+  //def takeWhile(p: T => Boolean):RefMany[T] = RefFutureRefMany(futureRef.map(_.takeWhile(p)))
 
 }
 
@@ -141,7 +156,9 @@ case class RefFutureRefOpt[+T](future: Future[RefOpt[T]])(implicit val execution
   }
   
   override def recoverWith[B >: T](pf: PartialFunction[Throwable, RefOpt[B]]):RefOpt[B] = {
-     RefFutureRefOpt(future.recover(pf))
+    val a = future.map { _ recoverWith pf }
+    val b = a recover pf
+    RefFutureRefOpt(b)
   }
     
   def flatMapOne[B](f: T => Ref[B]):RefOpt[B] = {

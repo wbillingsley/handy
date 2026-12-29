@@ -17,3 +17,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+--------------------------------------------------------------------------------
+
+Exclusions
+
+The MIT License above does not apply to the Handy logo or other project
+branding. This means:
+
+  * the files in the branding/ directory
+
+Copyright (c) William Billingsley. All rights reserved, except as permitted
+in TRADEMARKS.md.
+
+The MIT License also grants no rights to use the Handy logo as a trademark.
+See TRADEMARKS.md for how it may be used.
