@@ -22,7 +22,7 @@ jobs:
       # One sbt invocation: tests first, and if they fail sbt stops before publishing.
       # (They must not be separate steps. sbt 2 runs commands in a server that the first `sbt` starts, so a later
       # step's `sbt` would reuse a server started without these secrets, and ci-release would publish nothing.)
-      - run: sbt testFull ci-release
+      - run: sbt "testFull; ci-release"
         env:
           PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
           PGP_SECRET: ${{ secrets.PGP_SECRET }}
