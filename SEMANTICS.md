@@ -186,7 +186,7 @@ behalf of one user (`who`) and remembers the answers. A rule can ask other rules
 - A rule must not depend on itself. If it does, asking it never completes.
 - `ask(p1, p2, ...)` (and `Perm.allOf`) asks in order and stops at the first that is not approved. `askAny` (and
   `Perm.anyOf`) asks in order and stops at the first approval. If none is approved, it fails with the first failure
-  that was not a refusal, or else with a `Refused` giving every reason.
+  that was not a refusal, or else with a `Refused` giving each different reason.
 - `askBoolean` is false for a refusal, and a failure for anything else.
 
 ## Testing

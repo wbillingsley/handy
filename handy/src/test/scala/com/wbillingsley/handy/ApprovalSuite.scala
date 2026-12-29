@@ -187,8 +187,9 @@ class ApprovalSuite extends RefFunSuite {
     assertEquals(later.resolves, 0)
   }
 
-  test("askAny gives every reason if all are refused") {
+  test("askAny gives each different reason if all are refused") {
     assertEquals(nobody.askAny(RefItself(deny("no 1")), RefItself(deny("no 2"))), RefFailed(Refused("no 1; no 2")))
+    assertEquals(nobody.askAny(RefItself(deny("no 1")), RefItself(deny("no 1"))), RefFailed(Refused("no 1")))
     assertEquals(nobody.askAny(), RefFailed(Refused("Nothing to approve")))
   }
 

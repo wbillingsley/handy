@@ -92,14 +92,14 @@ class Approval[U](
   /**
    * Asks for each permission, in order, until one is approved. If none is, fails with the first failure that was
    * not a refusal (so that, for instance, a database being unavailable is not reported as a refusal), or otherwise
-   * with a Refused that gives every reason.
+   * with a Refused that gives each different reason.
    */
   def askAny(rps: Ref[Perm[U]]*):Ref[Approved] = {
     def loop(remaining:List[Ref[Perm[U]]], refusals:List[Refused], error:Option[Throwable]):Ref[Approved] = remaining match {
       case Nil => error match {
         case Some(e) => RefFailed(e)
         case None if refusals.isEmpty => RefFailed(Refused("Nothing to approve"))
-        case None => RefFailed(Refused(refusals.reverse.map(_.msg).mkString("; ")))
+        case None => RefFailed(Refused(refusals.reverse.map(_.msg).distinct.mkString("; ")))
       }
       case rp :: rest =>
         rp.flatMap((p:Perm[U]) => askOne(p)).recoverWith {
