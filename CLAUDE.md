@@ -10,7 +10,6 @@ document in agreement.
 ## Layout
 
 - `handy/` – the core library, cross-built for JVM and JS (`handyJVM`, `handyJS`).
-- `handy-reactive-streams/` – reactive-streams interop. Partly moved out of core and does not currently compile.
 
 ## Building and testing
 

@@ -2,7 +2,7 @@
 
 **Handy** is a small library that makes writing asynchronous applications easier in Scala and Scala.js. 
 
-* It makes working with for-comprehensions across `Future`, `Future[Option]` and reactive streams simpler by handling *plurality*.
+* It makes working with for-comprehensions across `Future`, `Future[Option]` and collections simpler by handling *plurality*.
 
   ```scala
   (for {
@@ -10,7 +10,7 @@
     b <- producesAnOptionB(a).toRefOpt      // RefOpt[B]
     c <- thereAreLotsOfTheseCs(b).toRefMany // RefMany[C]
     d <- eachChasOneD(c).toRef              // RefMany[D] because we had many C 
-  } yield d).stream                         // Publisher[D]
+  } yield d)                                // RefMany[D]
   ```
 
 * It also introduces *Latch* -- a single-item lazy clearable calculation that makes flux- and redux-like data flow in Scala.js apps very simple. 

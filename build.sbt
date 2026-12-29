@@ -49,59 +49,9 @@ lazy val handy = (crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Pure
 lazy val handyJvm = handy.jvm
 lazy val handyJs = handy.js
 
-lazy val handyReactiveStreams = (crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Pure).in(file("handy-reactive-streams")))
-  .dependsOn(handy)
-  .settings(commonSettings*)
-  .settings(
-    name := "handy-reactive-streans",
-    libraryDependencies += "org.reactivestreams" % "reactive-streams" % "1.0.0",
-  )
-
-/*
-lazy val handyplay = project.in(file("handy-play"))
-  .dependsOn(handyJvm)
-  .settings(commonSettings*)
-  .settings(
-    name := "handy-play"
-  )
-
-lazy val handyreactivemongo = project.in(file("handy-reactivemongo"))
-  .dependsOn(handyJvm, handyplay)
-  .settings(commonSettings*)
-  .settings(
-    name := "handy-reactivemongo"
-  )
-
-lazy val handymongodbasync = project.in(file("handy-mongodb-async"))
-  .dependsOn(handyJvm, handyplay)
-  .settings(commonSettings*)
-  .settings(
-    name := "handy-mongodb-async"
-  )
-
-
-
-lazy val handyappbase = (crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Pure).in(file("handy-appbase-core")))
-  .dependsOn(handy)
-  .settings(commonSettings*)
-  .settings(
-    name := "handy-appbase"
-  )
-
-lazy val handyappbaseJvm = handyappbase.jvm
-lazy val handyappbaseJs = handyappbase.js
-
-lazy val handyuser = project.in(file("handy-user"))
-  .dependsOn(handyJvm, handyappbaseJvm)
-  .settings(commonSettings*)
-  .settings(
-    name := "handy-user"
-  )
-*/
-
 lazy val aggregate = project.in(file("."))
   .aggregate(
-    handyJvm, handyJs, //handyplay, handyappbaseJvm, handyappbaseJs, handyuser
+    handyJvm, handyJs,
   )
   .settings(commonSettings*)
   .settings(
