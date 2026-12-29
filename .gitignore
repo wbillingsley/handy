@@ -34,3 +34,11 @@ project/metals.sbt
 
 # macOS Finder metadata
 .DS_Store
+
+node_modules/
+
+# GnuPG shouldn't go into version control
+.gnupg/
+
+# Ignore docs/packed in development (the deploy-docs workflow builds it)
+docs/packed/

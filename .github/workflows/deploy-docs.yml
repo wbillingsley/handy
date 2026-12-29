@@ -1,0 +1,62 @@
+# Builds the documentation site (the docs module) and publishes it to the gh-pages branch, which GitHub Pages
+# serves at https://www.wbillingsley.com/handy
+name: Docs
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    # Needed to push to the gh-pages branch
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: npm install
+        run: npm ci
+        working-directory: docs
+
+      - name: Run tests
+        run: sbt testFull
+
+      - name: Build the site
+        run: sbt "docs / deployFull"
+
+      # The site is just the page and its bundle. .nojekyll stops GitHub Pages processing it with Jekyll.
+      - name: Gather the site
+        run: |
+          mkdir _site
+          cp docs/index.html _site/
+          cp -r docs/packed _site/
+          touch _site/.nojekyll
+
+      # Only deploy from pushes (and manual runs), never from pull requests
+      - name: Deploy to GitHub Pages
+        if: github.event_name != 'pull_request'
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          single-commit: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+          folder: _site
+          branch: gh-pages

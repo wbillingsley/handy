@@ -1,0 +1,31 @@
+# Publishes to Maven Central via sbt-ci-release:
+#  - pushes to master publish a -SNAPSHOT (see ThisBuild / version in build.sbt)
+#  - pushed tags (e.g. v0.12.0) publish a release
+name: Release
+on:
+  push:
+    branches: [master, main]
+    tags: ["**"]
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
+      # Don't publish anything if the tests fail
+      - run: sbt testFull
+      - run: sbt ci-release
+        env:
+          PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
+          PGP_SECRET: ${{ secrets.PGP_SECRET }}
+          # These must be a Central Portal *user token* (https://central.sonatype.com/usertoken),
+          # not the old OSSRH (s01.oss.sonatype.org) credentials, which no longer work.
+          SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+          SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}

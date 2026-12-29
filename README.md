@@ -47,11 +47,17 @@ This lets the type-checker, for instance, correctly determine the plurality of t
 
 ### How to obtain it
 
-Add this to your build.sbt file
+Handy is published to Maven Central for Scala 3 on the JVM and Scala.js. Add this to your build.sbt (with sbt 1, use
+`%%%` for a Scala.js project):
 
-    resolvers += Resolver.sonatypeRepo("snapshots")
+    libraryDependencies += "com.wbillingsley" %% "handy" % "0.12.0-SNAPSHOT"
 
-    libraryDependencies += "com.wbillingsley" %% "handy" % "0.9.0-SNAPSHOT"
+Until 0.12.0 is released, the snapshot needs the Central snapshots resolver:
+
+    resolvers += Resolver.sonatypeCentralSnapshots
+
+The documentation site is at [www.wbillingsley.com/handy](https://www.wbillingsley.com/handy), and
+[SEMANTICS.md](SEMANTICS.md) describes what the types promise. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
 
 ## Why handy?
