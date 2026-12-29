@@ -1,59 +1,128 @@
 package com.wbillingsley.handy
 
-import scala.language.{implicitConversions, postfixOps}
-import Ref._
-
+import java.util.concurrent.ConcurrentHashMap
+import scala.concurrent.Promise
+import scala.util.{Failure, Success}
+import scala.util.control.{NoStackTrace, NonFatal}
 
 /**
- * A mutable set of permissions.  It's mutable so that in the case where
- * we ask for, but do not require, a permission we can cache the
- * permission even if the programmer didn't assign the return types
+ * A wallet of permissions for one user, `who`.
  *
- * Approvals also have a LookUpCache, which can set and used to avoid
- * calling the database mutliple times for the same item.
+ * An Approval remembers its answer to every permission it is asked, so a rule that is reached several ways (for
+ * instance, every task in a course asking whether the user may view the course) is worked out once. Permissions that
+ * are equal share an answer. The answer is remembered as soon as the work starts, so asks that overlap in time share
+ * it too. Approvals and refusals are remembered. Other failures, such as a database being unavailable, are not: the
+ * next ask tries again.
+ *
+ * The remembered answers are a snapshot. Nothing invalidates them, so if the facts a rule depends on may have changed
+ * (the user's roles, or the time, for a rule about deadlines), ask a new Approval, or use askAfresh.
+ *
+ * A rule must not depend on itself. If it does, asking it never completes.
+ *
+ * Approvals also have a LookUpCache, which rules can use to avoid fetching the same item more than once.
  */
 class Approval[U](
     val who: RefOpt[U]
 ) {
-  import java.util._
 
-  private val permissions = new concurrent.ConcurrentHashMap[Perm[U], Approved]()
+  private val answers = new ConcurrentHashMap[Perm[U], Ref[Approved]]()
 
   val cache:LookUpCache = new LookUpCache
 
-  def get(permission:Perm[U]) = Option(permissions.get(permission))
+  /** The remembered approval for a permission, if it has been asked and approved */
+  def get(permission:Perm[U]):Option[Approved] = answers.get(permission) match {
+    case RefItself(approved) => Some(approved)
+    case _ => None
+  }
 
+  /** Remembers an approval for a permission, as if it had been asked */
   def add(permission:Perm[U], approved:Approved):Approved = {
-    permissions.put(permission, approved)
+    answers.put(permission, RefItself(approved))
     approved
   }
 
-  def askAfresh(permission:Perm[U]):Ref[Approved] = permission.resolve(using this)
+  /** Works out a permission without consulting or changing the remembered answers. */
+  def askAfresh(permission:Perm[U]):Ref[Approved] =
+    try permission.resolve(using this) catch { case NonFatal(e) => RefFailed(e) }
 
+  /** Asks for a permission, using the remembered answer if there is one. */
   def askOne(permission:Perm[U]):Ref[Approved] = {
-    get(permission).map(Ref.itself).getOrElse {
-      for (appr <- permission.resolve(using this)) yield add(permission, appr)
+    val known = answers.get(permission)
+    if known != null then known else {
+      given scala.concurrent.ExecutionContext = RefFuture.executionContext
+      val promise = Promise[Approved]()
+      val pending = RefFuture(promise.future)
+      val raced = answers.putIfAbsent(permission, pending)
+      if raced != null then raced else {
+        val result = askAfresh(permission)
+
+        def settle(outcome:scala.util.Try[Approved]):Unit = {
+          outcome match {
+            case Success(a) => answers.replace(permission, pending, RefItself(a))
+            case Failure(r:Refused) => answers.replace(permission, pending, RefFailed(r))
+            case Failure(_) => answers.remove(permission, pending)
+          }
+          promise.complete(outcome)
+        }
+
+        result match {
+          case RefItself(a) => settle(Success(a))
+          case RefFailed(e) => settle(Failure(e))
+          case _ => result.toFuture.onComplete(settle)
+        }
+        result
+      }
     }
   }
 
+  /**
+   * Asks for every permission, in order, stopping at the first that is not approved. Approves with the last
+   * permission's approval, or "Nothing to approve" if there are none.
+   */
   def ask(rps: Ref[Perm[U]]*):Ref[Approved] = {
-    for {
-      approved <- rps.foldLeft[Ref[Approved]](Approved("Nothing to approve").itself) {
-        (rApproved, rp) => for { p <- rp; appr <- askOne(p) } yield appr
-      }
-    } yield approved
+    rps.foldLeft[Ref[Approved]](Approved("Nothing to approve").itself) { (soFar, rp) =>
+      for {
+        _ <- soFar
+        p <- rp
+        approved <- askOne(p)
+      } yield approved
+    }
   }
 
   /**
-   * Returns a Ref[Boolean]
+   * Asks for each permission, in order, until one is approved. If none is, fails with the first failure that was
+   * not a refusal (so that, for instance, a database being unavailable is not reported as a refusal), or otherwise
+   * with a Refused that gives every reason.
    */
-  def askBoolean(permission: Perm[U]):Ref[Boolean] = {
-    askOne(permission) map(_ => true) recoverWith { case _ => false.itself }
+  def askAny(rps: Ref[Perm[U]]*):Ref[Approved] = {
+    def loop(remaining:List[Ref[Perm[U]]], refusals:List[Refused], error:Option[Throwable]):Ref[Approved] = remaining match {
+      case Nil => error match {
+        case Some(e) => RefFailed(e)
+        case None if refusals.isEmpty => RefFailed(Refused("Nothing to approve"))
+        case None => RefFailed(Refused(refusals.reverse.map(_.msg).mkString("; ")))
+      }
+      case rp :: rest =>
+        rp.flatMap((p:Perm[U]) => askOne(p)).recoverWith {
+          case r:Refused => loop(rest, r :: refusals, error)
+          case NonFatal(e) => loop(rest, refusals, error.orElse(Some(e)))
+        }
+    }
+
+    loop(rps.toList, Nil, None)
   }
+
+  /** Whether a permission is approved. A refusal is false; any other failure remains a failure. */
+  def askBoolean(permission: Perm[U]):Ref[Boolean] = {
+    askOne(permission).map(_ => true).recoverWith { case _:Refused => false.itself }
+  }
+
+  /** Whether a permission is approved. A refusal is false; any other failure remains a failure. */
+  def askBoolean(refPerm: Ref[Perm[U]]):Ref[Boolean] = refPerm.flatMap((p:Perm[U]) => askBoolean(p))
 
 }
 
-case class Refused(msg: String) extends Throwable(msg) {
+/** A permission was not approved. */
+case class Refused(msg: String) extends Exception(msg) with NoStackTrace {
   def toRef = RefFailed(this)
 }
 
@@ -76,13 +145,26 @@ trait Perm[U] {
 
 object Perm {
 
-
   /**
    * Creates a unique permission object
    */
   def unique[U](block: (Approval[U]) => Ref[Approved]):Perm[U] = new Perm[U] {
     def resolve(using prior: Approval[U]) = block(prior)
   }
+
+  /** Approved if every permission is approved. See Approval.ask. */
+  case class AllOf[U](perms: Seq[Perm[U]]) extends Perm[U] {
+    def resolve(using prior: Approval[U]) = prior.ask(perms.map(RefItself(_))*)
+  }
+
+  /** Approved if any of the permissions is approved. See Approval.askAny. */
+  case class AnyOf[U](perms: Seq[Perm[U]]) extends Perm[U] {
+    def resolve(using prior: Approval[U]) = prior.askAny(perms.map(RefItself(_))*)
+  }
+
+  def allOf[U](perms: Perm[U]*):Perm[U] = AllOf(perms)
+
+  def anyOf[U](perms: Perm[U]*):Perm[U] = AnyOf(perms)
 
   /**
    * Allows permissions that will cache approvals according to an item's id. For example
@@ -138,9 +220,10 @@ object Perm {
 
     def apply(r:Ref[T]):Ref[Perm[U]] = for { k <- r.refId(using g).require } yield new POI(k, r)
 
-    def apply(id:K)(using lu:EagerLookUpOne[K, T]):Ref[Perm[U]] = POI(id, id.lookUp(using lu)).itself
+    /** The item is only looked up if the permission has to be worked out, not if its answer is remembered. */
+    def apply(id:K)(using lu:EagerLookUpOne[K, T]):Ref[Perm[U]] = POI(id, LazyId(id)(using lu)).itself
 
-    def apply(oid:Option[K])(implicit lu:EagerLookUpOne[K, T]):RefOpt[Perm[U]] = {
+    def apply(oid:Option[K])(using lu:EagerLookUpOne[K, T]):RefOpt[Perm[U]] = {
       RefOpt(oid).flatMap((x) => apply(x))
     }
   }
@@ -150,44 +233,18 @@ object Perm {
 
 object Approval {
 
-  import scala.language.implicitConversions
+  /** Asking a Ref[Approval], once it is ready. */
+  extension [U](ra: Ref[Approval[U]]) {
 
-  implicit class WrappedRefApproval[U](val ra: Ref[Approval[U]]) extends AnyVal {
+    def askOne(permission: Perm[U]):Ref[Approved] = ra.flatMap((a:Approval[U]) => a.askOne(permission))
 
-    def askOne (permission: Perm[U]):Ref[Approved] = {
-      for {
-        a <- ra
-        approved <- a.askOne(permission)
-      } yield approved
-    }
+    def ask(rps: Ref[Perm[U]]*):Ref[Approved] = ra.flatMap((a:Approval[U]) => a.ask(rps*))
 
-    def ask(rps: Ref[Perm[U]]*):Ref[Approved] = {
-      for {
-        a <- ra
-        approved <- rps.foldLeft[Ref[Approved]](Approved("Nothing to approve").itself) {
-          (rApproved, rp) => for { p <- rp; appr <- a.askOne(p) } yield appr
-        }
-      } yield approved
-    }
+    def askAny(rps: Ref[Perm[U]]*):Ref[Approved] = ra.flatMap((a:Approval[U]) => a.askAny(rps*))
 
-    /**
-     * Returns a Ref[Boolean]
-     */
-    def askBoolean(permission: Perm[U]):Ref[Boolean] = {
-      for {
-        a <- ra
-        approved <- a.askBoolean(permission)
-      } yield approved
-    }
+    def askBoolean(permission: Perm[U]):Ref[Boolean] = ra.flatMap((a:Approval[U]) => a.askBoolean(permission))
 
-    /**
-     * Returns a Ref[Boolean]
-     */
-    def askBoolean(refPerm: Ref[Perm[U]]):Ref[Boolean] = refPerm.flatMap({ (x) => askBoolean(x) }) // calls askBoolean(Perm[U])
+    def askBoolean(refPerm: Ref[Perm[U]]):Ref[Boolean] = ra.flatMap((a:Approval[U]) => a.askBoolean(refPerm))
   }
-
-  implicit def refApproval[U](a: Approval[U]):RefItself[Approval[U]] = RefItself(a)
-
-  implicit def wrapApproval[U](a: Approval[U]):WrappedRefApproval[U] = WrappedRefApproval(RefItself(a))
 
 }

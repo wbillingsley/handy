@@ -168,9 +168,31 @@ The code that drives a read closes it; the code that uses a RefMany does not nee
   so it is re-readable but not `knownReusable`.
 - Code that calls `iterator` and walks it by hand, and stops before the end, must call `close` itself.
 
+## Approval and Perm
+
+A `Perm[U]` is a rule, written as ordinary code, that resolves to `Ref[Approved]`. An `Approval[U]` asks rules on
+behalf of one user (`who`) and remembers the answers. A rule can ask other rules through the Approval it is given
+(`prior ask OtherPerm(...)`), so rules compose. The same rules can run in the browser (Scala.js) and on the server.
+
+- A refusal is a failure with `Refused`. Any other failure (a lookup failing, a database being unavailable, a rule
+  throwing) stays a failure, and is not reported as a refusal. A rule that throws fails the ask; it does not throw.
+- Permissions that are equal share an answer. `Perm.onId` generators make permissions that are equal when they
+  come from the same generator and have the same id, however the item was given. Permissions from different
+  generators are never equal, even over the same type. Asking by id only looks the item up if the rule has to run.
+- An Approval remembers approvals and refusals, but not other failures, so the next ask tries again. It remembers
+  an answer as soon as the work starts, so asks that overlap in time share one resolution.
+- Remembered answers are never invalidated. They are a snapshot of the rules' facts (roles, times) when they were
+  asked: when those may have changed, use a new Approval, or `askAfresh`.
+- A rule must not depend on itself. If it does, asking it never completes.
+- `ask(p1, p2, ...)` (and `Perm.allOf`) asks in order and stops at the first that is not approved. `askAny` (and
+  `Perm.anyOf`) asks in order and stops at the first approval. If none is approved, it fails with the first failure
+  that was not a refusal, or else with a `Refused` giving every reason.
+- `askBoolean` is false for a refusal, and a failure for anything else.
+
 ## Testing
 
 - Test suites extend `RefFunSuite`, which makes munit wait for (and fail on) a returned `Ref`, `RefOpt` or `RefMany`.
   A plain `munit.FunSuite` only waits on Futures, so a test returning a Ref would pass even if its assertion failed.
 - `RefManySemanticsSuite` checks the properties above across the different RefMany implementations, over both
   re-readable and single-use sources. A new RefMany implementation should be added to it.
+- `ApprovalSuite` checks the properties of Approval and Perm.
