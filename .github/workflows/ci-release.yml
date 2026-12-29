@@ -19,9 +19,10 @@ jobs:
           java-version: 25
           cache: sbt
       - uses: sbt/setup-sbt@v1
-      # Don't publish anything if the tests fail
-      - run: sbt testFull
-      - run: sbt ci-release
+      # One sbt invocation: tests first, and if they fail sbt stops before publishing.
+      # (They must not be separate steps. sbt 2 runs commands in a server that the first `sbt` starts, so a later
+      # step's `sbt` would reuse a server started without these secrets, and ci-release would publish nothing.)
+      - run: sbt testFull ci-release
         env:
           PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
           PGP_SECRET: ${{ secrets.PGP_SECRET }}
