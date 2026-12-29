@@ -4,6 +4,43 @@
 
 **Handy** is a small library that makes writing asynchronous applications easier in Scala and Scala.js. 
 
+It has two things in it:
+
+* A tiny effect framework that understands plurality (whether you are returning one or many things) across for comprehensions.  
+  This has both `Task`s (pure and lazy descriptions of something to do), and `Ref`s (pragmatic and eager, wrapping `Future` but you could also wrap other effect systems in there if you need)
+
+* A permissions system based on "policy as code". This is very useful for scriptable permissions, such as "the student can only
+  edit their own work, and only before the deadline, unless they've got an extension". Rules are ordinary Scala functions that compose by asking each other, and a per-user wallet remembers each answer, so shared rules are worked out once. 
+
+### How to obtain it
+
+Handy is published to Maven Central for Scala 3 on the JVM and Scala.js. Add this to your build.sbt (with sbt 1, use
+`%%%` for a Scala.js project):
+
+    libraryDependencies += "com.wbillingsley" %% "handy" % "0.12.0-SNAPSHOT"
+
+Until 0.12.0 is released, the snapshot needs the Central snapshots resolver:
+
+    resolvers += Resolver.sonatypeCentralSnapshots
+
+The documentation site is at [www.wbillingsley.com/handy](https://www.wbillingsley.com/handy), and
+[SEMANTICS.md](SEMANTICS.md) describes what the types promise. Changes are in [CHANGELOG.md](CHANGELOG.md).
+
+
+### Why handy - the advantages of small libraries in the age of AI...
+
+I'm an academic who only occasionally gets to edit the systems he uses in his teaching courses. So, I used to get very frustrated that if it had been a while, first I'd have to update a lot of large dependencies and make who knows how many breaking changes to my code just because the libraries had updated.
+
+So, I wote my own tiny libraries, so they'd only update when I wanted them to, and kept them small enough that I can maintaing them and that if you decide to use it - it's not a lot for you to maintain either.
+
+Now, we're in the days of AI and I think that's the right decision - why depend on other projects' maintainers, update schedules, and the people writing them still caring about the projects, when maintaining your own (small) code is now so trivial to do.
+
+There's 24 scala files in the main package. To AI, that's nothing.
+
+### An effect system that understands plurality...
+
+Let's use the (impure) `Ref` version in this example - though there is an equivalent lazy and pure version called `Task`. 
+
 * It makes working with for-comprehensions across `Future`, `Future[Option]` and collections simpler by handling *plurality*.
 
   ```scala
@@ -15,21 +52,11 @@
   } yield d)                                // RefMany[D]
   ```
 
-* It also introduces *Latch* -- a single-item lazy clearable calculation that makes flux- and redux-like data flow in Scala.js apps very simple. 
+* It also introduces *Latch* -- a single-item lazy clearable calculation that makes data flow in Scala.js apps (e.g., using the Veautiful front end library) very simple. 
 
-* It includes a simple mechanism for object IDs and lookups 
+* Because it's a trait using *nominal* inheritance, it keeps function signatures small, and is very easy to plumb in an effect class from another system (e.g. an async database driver).
 
-* It also introduces a very simple permissions system, based on a wallet of approvals, that lets you describe complex approval rules in an asynchronous, functional manner.
-
-
-### How does it compare to other async libraries?
-
-The approach taken in libraries such as scalaz and Monix is to discourage the use of Scala's `Future` class. The argument is that `Future`s are evaluated strictly (eagerly) and therefore are not referentially transparent. This is problematic in the pure functional community, and so lazy representations (usually called `Task`) are encouraged instead.
-
-Handy just builds directly on top of `Future`, making them easier to work with. `Future` is not pure, but I do not believe it was ever intended to be. Its behaviour -- that it represents an asynchronous calculation that immediately executed and cached when ready -- seems quite well understood by Scala programmers and also matches the corresponding `Promise` in JavaScript. 
-
-Handy is here to make the common classes a little easier to work with.
-
+`Task` is the lazy and pure version -- it's so small that it's not even a trait, just a set of extension methods over `ExecutionContext => Ref[T]`
 
 ### How do the for-comprehensions work under the hood?
  
@@ -46,20 +73,6 @@ To make for-comprehensions work, all three traits implement these three methods:
 `flatMap` is then defined to take an implicit parameter that will redirect it to the correct call.
 
 This lets the type-checker, for instance, correctly determine the plurality of the output. If you flatMap one-to-opt you'll produce a `RefOpt` but if you flatMap many-to-opt you'll produce a `RefMany`.
-
-### How to obtain it
-
-Handy is published to Maven Central for Scala 3 on the JVM and Scala.js. Add this to your build.sbt (with sbt 1, use
-`%%%` for a Scala.js project):
-
-    libraryDependencies += "com.wbillingsley" %% "handy" % "0.12.0-SNAPSHOT"
-
-Until 0.12.0 is released, the snapshot needs the Central snapshots resolver:
-
-    resolvers += Resolver.sonatypeCentralSnapshots
-
-The documentation site is at [www.wbillingsley.com/handy](https://www.wbillingsley.com/handy), and
-[SEMANTICS.md](SEMANTICS.md) describes what the types promise. Changes are in [CHANGELOG.md](CHANGELOG.md).
 
 
 ## Why handy?
@@ -187,7 +200,6 @@ A `LookUpCache` is a simple concurrent mutable cache that lets you cache the loo
 
 
 ### Another useful thing about Ref
-
 Because we have `Ref`, being this very simple little unifying type, in a typical application, most function just end up being a single `for { ... }` block.
 
 For example:
