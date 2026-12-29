@@ -14,12 +14,16 @@ module.exports = (env) => {
         'handy-root': path.resolve(__dirname, '..'),
         // The examples' own source, so the code a page shows is the code it runs
         'handy-docs-src': path.resolve(__dirname, 'src/main/scala'),
+        // The logo lives in the top-level branding/ directory (not MIT licensed; see LICENSE.txt and TRADEMARKS.md).
+        'handy-branding': path.resolve(__dirname, '../branding'),
       },
     },
     module: {
       rules: [
         // Bundle markdown and Scala source into packed.js as strings
         { test: /\.(md|scala)$/, type: 'asset/source' },
+        // Bundle SVGs into packed.js as data URLs, so the deployed site needs no separate image files
+        { test: /\.svg$/, type: 'asset/inline' },
       ],
     },
     output: {

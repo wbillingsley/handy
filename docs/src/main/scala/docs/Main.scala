@@ -1,6 +1,6 @@
 package docs
 
-import com.wbillingsley.veautiful.html.StyleSuite
+import com.wbillingsley.veautiful.html.{<, ^, StyleSuite}
 import com.wbillingsley.veautiful.doctacular.*
 import org.scalajs.dom
 
@@ -17,6 +17,8 @@ object Main {
     )
 
     site.toc = site.Toc(
+      site.TocNodeLink(<.div(^.style := "text-align: center; margin: 1rem 0;", logo(120)), site.HomeRoute),
+      site.TocLine,
       "Handy" -> site.HomeRoute,
       "Semantics" -> site.addPage("semantics", markdown(Sources.semantics)),
       "Examples" -> site.Toc(
@@ -26,7 +28,10 @@ object Main {
       "Changelog" -> site.addPage("changelog", markdown(Sources.changelog)),
     )
 
-    site.home = () => site.renderPage(markdown(Sources.readme))
+    site.home = () => site.renderPage(<.div(
+      <.div(^.style := "text-align: center; margin-top: 2rem;", logo(200)),
+      markdown(Sources.readme)
+    ))
 
     siteStyles.install()
     site.attachTo(dom.document.body)

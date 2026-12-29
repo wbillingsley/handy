@@ -33,6 +33,12 @@ given marked:Markup = Markup({ (s:String) => markdownParser.parse(s) })
 
 def markdown(s:String):VDomNode = marked.div(s)
 
+/** The logo, as a data URL bundled by webpack from branding/ (see docs/webpack.config.js) */
+@js.native @JSImport("handy-branding/handy-logo.svg", JSImport.Namespace)
+private val logoUrl:String = js.native
+
+def logo(size:Int) = <.img(^.src := logoUrl, ^.alt := "Handy logo", ^.attr("width") := size, ^.attr("height") := size)
+
 /** Shows a source file as highlighted Scala */
 def scalaSource(s:String):VDomNode = markdown(s"```scala\n${s.trim}\n```")
 
